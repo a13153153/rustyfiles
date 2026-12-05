@@ -55,15 +55,25 @@ pub struct Check {
     pub on: Rc<std::cell::Cell<bool>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FolderSubmit {
+    Create,
+    CreateAndOpen,
+    Batch,
+}
+
+struct FolderPaths {
+    batch: Entity<TextareaState>,
+    submit: Rc<Cell<FolderSubmit>>,
+}
+
 pub struct DialogView {
     title: SharedString,
     message: Option<SharedString>,
     error: Option<SharedString>,
     input: Option<Entity<InputState>>,
-    /// The new-folder dialog's one-row / multi-row path box.
-    paths: Option<Entity<TextareaState>>,
-    /// Off: one path and Enter submits. On: one path per line and Enter inserts a line break.
-    paths_many: Option<Rc<Cell<bool>>>,
+    /// Single paths use the ordinary input above. Only the batch editor accepts line breaks.
+    paths: Option<FolderPaths>,
     /// The text box hides what is typed (a password): it has an eye button that shows it, and while shown it can be copied (issue
     /// 204: "A button to see what is being typed when extracting or creating a password protected compressed file").
     masked: bool,
@@ -128,23 +138,22 @@ pub fn show_with(
 }
 
 /// The new-folder dialog: one path by default; its check box turns the field into one path per line.
-/// The handler gets `(text, several)`; it can return an error to keep the dialog open.
-pub fn show_folder_paths(
+pub(crate) fn show_folder_paths(
     initial: String,
-    run: impl Fn(String, bool, &mut Window, &mut App) -> Result<(), String> + 'static,
+    run: impl Fn(String, FolderSubmit, &mut Window, &mut App) -> Result<(), String> + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let many = Rc::new(Cell::new(false));
-    let chosen = many.clone();
+    let submit = Rc::new(Cell::new(FolderSubmit::Create));
+    let chosen = submit.clone();
     let create = Button::new(crate::t!("Oluştur"), Kind::Primary, move |value, window, cx| {
         run(value.unwrap_or_default(), chosen.get(), window, cx)
     });
     show_inner(
         crate::t!("Yeni klasör"),
         None,
-        None,
-        Some((initial, crate::t!("Yol girin").to_string(), many)),
+        Some((initial, crate::t!("Yol girin").to_string())),
+        Some(submit),
         false,
         Vec::new(),
         Vec::new(),
@@ -228,7 +237,7 @@ fn show_inner(
     title: impl Into<SharedString>,
     message: Option<String>,
     input: Option<(String, String)>,
-    paths: Option<(String, String, Rc<Cell<bool>>)>,
+    paths: Option<Rc<Cell<FolderSubmit>>>,
     masked: bool,
     choices: Vec<Choice>,
     checks: Vec<Check>,
@@ -258,7 +267,7 @@ struct Parts {
     title: SharedString,
     message: Option<String>,
     input: Option<(String, String)>,
-    paths: Option<(String, String, Rc<Cell<bool>>)>,
+    paths: Option<Rc<Cell<FolderSubmit>>>,
     masked: bool,
     choices: Vec<Choice>,
     checks: Vec<Check>,
@@ -340,14 +349,9 @@ fn snap_pointer(view: &Entity<DialogView>, window: &mut Window, cx: &mut App) {
 }
 
 fn focus_view(view: &Entity<DialogView>, window: &mut Window, cx: &mut App) {
-    let (input, paths) = {
-        let v = view.read(cx);
-        (v.input.clone(), v.paths.clone())
-    };
-    match (input, paths) {
-        (Some(i), _) => i.update(cx, |s, cx| s.focus(window, cx)),
-        (_, Some(i)) => i.update(cx, |s, cx| s.focus(window, cx)),
-        _ => window.focus(&view.read(cx).focus.clone(), cx),
+    match view.read(cx).input.clone() {
+        Some(i) => i.update(cx, |s, cx| s.focus(window, cx)),
+        None => window.focus(&view.read(cx).focus.clone(), cx),
     }
 }
 
@@ -362,13 +366,16 @@ fn make_view(parts: Parts, owner: Option<AnyWindowHandle>, window: &mut Window, 
             cx.new(|cx| {
                 let mut s = InputState::new(window, cx).placeholder(placeholder).masked(masked);
                 s.set_value(initial, window, cx);
+                if paths.is_some() {
+                    s.select_all(window, cx);
+                }
                 s
             })
         });
         let sub = input.as_ref().map(|i| {
             cx.subscribe_in(i, window, |this: &mut DialogView, _, ev: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = ev {
-                    this.press_primary(window, cx);
+                if let InputEvent::PressEnter { secondary, .. } = ev {
+                    this.press_primary(*secondary, window, cx);
                 } else if let InputEvent::Change = ev {
                     if this.error.take().is_some() {
                         cx.notify();
@@ -376,28 +383,19 @@ fn make_view(parts: Parts, owner: Option<AnyWindowHandle>, window: &mut Window, 
                 }
             })
         });
-        let (paths, paths_many) = match paths {
-            Some((initial, placeholder, many)) => {
-                let selected = initial.len();
-                let state = cx.new(|cx| {
-                    let mut s = TextareaState::new(window, cx).auto_grow(1, 6).placeholder(placeholder).soft_wrap(false);
-                    s.set_value(initial, window, cx);
-                    s.set_selected_range(0..selected, cx);
-                    s
-                });
-                (Some(state), Some(many))
-            }
-            None => (None, None),
-        };
-        let paths_sub = paths.as_ref().map(|i| {
-            cx.subscribe_in(i, window, |this: &mut DialogView, _, ev: &InputEvent, _, cx| {
+        let paths = paths.map(|submit| FolderPaths {
+            batch: cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 6).placeholder(crate::t!("Yol girin")).soft_wrap(false)),
+            submit,
+        });
+        let paths_sub = paths.as_ref().map(|paths| {
+            cx.subscribe_in(&paths.batch, window, |this: &mut DialogView, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) && this.error.take().is_some() {
                     cx.notify();
                 }
             })
         });
         let main = main_button(&buttons.iter().map(|b| b.kind).collect::<Vec<_>>());
-        let keyed = if input.is_some() || paths.is_some() { None } else { main.or(Some(0)) };
+        let keyed = if input.is_some() { None } else { main.or(Some(0)) };
         let snap_ix = main.or(if buttons.is_empty() { None } else { Some(0) });
         DialogView {
             title: title.into(),
@@ -405,7 +403,6 @@ fn make_view(parts: Parts, owner: Option<AnyWindowHandle>, window: &mut Window, 
             error: None,
             input,
             paths,
-            paths_many,
             masked,
             choices,
             checks,
@@ -487,14 +484,50 @@ pub fn close(window: &mut Window, cx: &mut App) {
 
 impl DialogView {
     fn value(&self, cx: &App) -> Option<String> {
-        self.input
-            .as_ref()
-            .map(|i| i.read(cx).value().to_string())
-            .or_else(|| self.paths.as_ref().map(|i| i.read(cx).value().to_string()))
+        if let Some(paths) = &self.paths && paths.submit.get() == FolderSubmit::Batch {
+            return Some(paths.batch.read(cx).value().to_string());
+        }
+        self.input.as_ref().map(|i| i.read(cx).value().to_string())
     }
 
-    fn press(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_folder_paths(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(single), Some(paths)) = (&self.input, &self.paths) else { return };
+        let lines = paths.batch.read(cx).value();
+        let first = lines.split('\n').next().unwrap_or_default();
+        if paths.submit.get() == FolderSubmit::Batch {
+            paths.submit.set(FolderSubmit::Create);
+            let range = paths.batch.read(cx).selected_range();
+            single.update(cx, |s, cx| {
+                if s.value().as_ref() != first {
+                    s.set_value(first.to_owned(), window, cx);
+                }
+                s.set_selected_range(range.start.min(first.len())..range.end.min(first.len()), cx);
+                s.focus(window, cx);
+            });
+        } else {
+            paths.submit.set(FolderSubmit::Batch);
+            let name = single.read(cx).value();
+            let range = single.read(cx).selected_range();
+            paths.batch.update(cx, |s, cx| {
+                // Keep the other lines if the user briefly switches back to editing a single path.
+                if first != name.as_ref() {
+                    s.set_value(format!("{name}{}", &lines[first.len()..]), window, cx);
+                }
+                s.set_selected_range(range, cx);
+                s.focus(window, cx);
+            });
+        }
+        self.keyed = None;
+        self.error = None;
+        cx.notify();
+    }
+
+    fn press(&mut self, ix: usize, control: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(b) = self.buttons.get(ix) else { return };
+        // On HyperGlass the owner and the popup are separate windows. Use the confirming event's modifier.
+        if let Some(paths) = &self.paths && paths.submit.get() != FolderSubmit::Batch {
+            paths.submit.set(if control { FolderSubmit::CreateAndOpen } else { FolderSubmit::Create });
+        }
         let (run, value) = (b.run.clone(), self.value(cx));
         // (the button's work belongs to the window the dialog was asked from, also when the dialog is a window of its own)
         let r = match self.owner {
@@ -525,9 +558,9 @@ impl DialogView {
     /// Enter: the dialog's main button, which is the `Primary` one or, in a question whose answer destroys something, the `Danger`
     /// one. WHY (issue 42: "When using Shift + Delete ... pressing Enter does not confirm the action"): Enter looked for `Primary`
     /// only, and the permanent delete's "Delete" is `Danger`, so Enter did nothing there. Explorer's own question takes Enter too.
-    fn press_primary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn press_primary(&mut self, control: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(ix) = main_button(&self.buttons.iter().map(|b| b.kind).collect::<Vec<_>>()) {
-            self.press(ix, window, cx);
+            self.press(ix, control, window, cx);
         }
     }
 }
@@ -573,16 +606,15 @@ impl Render for DialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::for_window(window);
         let windowed = self.owner.is_some();
-        let paths_many = self.paths_many.as_ref().map(|cell| {
-            let on = cell.get();
-            let toggle = cell.clone();
+        let batch = self.paths.as_ref().is_some_and(|p| p.submit.get() == FolderSubmit::Batch);
+        let paths_many = self.paths.as_ref().map(|_| {
             let mark = div()
                 .size(px(16.))
                 .flex_shrink_0()
                 .rounded(px(4.))
                 .border_1()
-                .border_color(if on { p.accent } else { p.border })
-                .when(on, |d| d.bg(p.accent).flex().items_center().justify_center().child(Icon::new(IconName::Check).size(px(12.)).text_color(p.accent_text)));
+                .border_color(if batch { p.accent } else { p.border })
+                .when(batch, |d| d.bg(p.accent).flex().items_center().justify_center().child(Icon::new(IconName::Check).size(px(12.)).text_color(p.accent_text)));
             h_flex()
                 .id("dlg-folder-paths-many")
                 .h(px(28.))
@@ -591,10 +623,7 @@ impl Render for DialogView {
                 .cursor_pointer()
                 .child(mark)
                 .child(div().text_sm().child(crate::t!("Birden çok klasör oluştur (satır başına bir yol)")))
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    toggle.set(!toggle.get());
-                    cx.notify();
-                }))
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_folder_paths(window, cx)))
         });
         let mut buttons = h_flex().gap_2().justify_end();
         for (ix, b) in self.buttons.iter().enumerate() {
@@ -630,7 +659,7 @@ impl Render for DialogView {
                     .hover(|s| s.opacity(0.9))
                     .active(|s| s.opacity(0.8))
                     .child(b.label.clone())
-                    .on_click(cx.listener(move |this, _, window, cx| this.press(ix, window, cx))),
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| this.press(ix, ev.modifiers().control, window, cx))),
             );
         }
         let mut choice_rows = Vec::new();
@@ -680,19 +709,10 @@ impl Render for DialogView {
             .on_action(cx.listener(|this, _: &crate::actions::DialogNext, window, cx| this.step(1, window, cx)))
             .on_action(cx.listener(|this, _: &crate::actions::DialogPrev, window, cx| this.step(-1, window, cx)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                let in_paths = this.paths.as_ref().is_some_and(|i| i.read(cx).focus_handle(cx).is_focused(window));
-                let several = this.paths_many.as_ref().is_some_and(|m| m.get());
-                // One path: Enter confirms. Several: Enter is a line break and Ctrl+Enter confirms.
-                if in_paths && ev.keystroke.key == "enter" && !ev.is_held && (!several || ev.keystroke.modifiers.control) {
-                    this.press_primary(window, cx);
-                    cx.stop_propagation();
-                }
-            }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 // (the text box keeps its own keys while it has the keyboard)
                 let in_box = this.input.as_ref().is_some_and(|i| i.read(cx).focus_handle(cx).is_focused(window))
-                    || this.paths.as_ref().is_some_and(|i| i.read(cx).focus_handle(cx).is_focused(window));
+                    || this.paths.as_ref().is_some_and(|p| p.batch.read(cx).focus_handle(cx).is_focused(window));
                 match ev.keystroke.key.as_str() {
                     "escape" => {
                         close(window, cx);
@@ -709,8 +729,8 @@ impl Render for DialogView {
                     // (not a HELD Enter: the press that asked the question, still down, must not answer it)
                     "enter" | "space" if !in_box && !ev.is_held => {
                         match this.keyed {
-                            Some(ix) => this.press(ix, window, cx),
-                            None if ev.keystroke.key == "enter" => this.press_primary(window, cx),
+                            Some(ix) => this.press(ix, ev.keystroke.modifiers.control, window, cx),
+                            None if ev.keystroke.key == "enter" => this.press_primary(ev.keystroke.modifiers.control, window, cx),
                             None => {}
                         }
                         cx.stop_propagation();
@@ -737,7 +757,7 @@ impl Render for DialogView {
                             .gap_3()
                             .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(self.title.clone()))
                             .children(self.message.clone().map(|m| div().text_sm().text_color(p.text_secondary).child(m)))
-                            .children(self.input.as_ref().map(|i| {
+                            .children(self.input.as_ref().filter(|_| !batch).map(|i| {
                                 // a password that is not shown cannot be copied or cut out (issue 204: with the eye button it could be,
                                 // dots and all); shown, it can
                                 let hidden = |i: &Entity<InputState>, cx: &App| i.read(cx).presentation().is_masked();
@@ -765,9 +785,15 @@ impl Render for DialogView {
                                     .border_color(if self.error.is_some() { p.danger } else { p.accent })
                                     .child(crate::text_menu::input(i).appearance(false).when(self.masked, |d| d.mask_toggle()))
                             }))
-                            .children(self.paths.as_ref().map(|i| {
-                                let several = self.paths_many.as_ref().is_some_and(|m| m.get());
-                                Textarea::new(i).h(px(if several { 132. } else { 34. })).bordered(true)
+                            .children(self.paths.as_ref().filter(|_| batch).map(|paths| {
+                                div()
+                                    .capture_action(cx.listener(|this, enter: &gpui_kit::component::input::Enter, window, cx| {
+                                        if enter.secondary {
+                                            cx.stop_propagation();
+                                            this.press_primary(true, window, cx);
+                                        }
+                                    }))
+                                    .child(Textarea::new(&paths.batch).h(px(132.)).bordered(true))
                             }))
                             .children(paths_many)
                             .children(self.error.clone().map(|e| div().text_xs().text_color(p.danger).child(e)))

@@ -7,6 +7,7 @@ use gpui_kit::*;
 use rf_core::Location;
 
 use crate::folder_view::FolderView;
+use crate::prompt::FolderSubmit;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Wanted {
@@ -41,9 +42,10 @@ impl FolderView {
         }
 
         let view = cx.entity().downgrade();
-        crate::prompt::show_folder_paths(crate::t!("Yeni klasör").to_string(), move |text, several, window, cx| {
+        crate::prompt::show_folder_paths(crate::t!("Yeni klasör").to_string(), move |text, submit, window, cx| {
+            let several = submit == FolderSubmit::Batch;
             let wanted = parse_paths(&base, &text, several)?;
-            let open_after = !several && window.modifiers().control;
+            let open_after = submit == FolderSubmit::CreateAndOpen;
             let handle = window.window_handle();
             let task = cx.background_executor().spawn(async move { create_all(wanted) });
             let view = view.clone();
