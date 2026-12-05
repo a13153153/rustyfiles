@@ -5,7 +5,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -60,6 +60,10 @@ pub struct DialogView {
     message: Option<SharedString>,
     error: Option<SharedString>,
     input: Option<Entity<InputState>>,
+    /// The new-folder dialog's one-row / multi-row path box.
+    paths: Option<Entity<TextareaState>>,
+    /// Off: one path and Enter submits. On: one path per line and Enter inserts a line break.
+    paths_many: Option<Rc<Cell<bool>>>,
     /// The text box hides what is typed (a password): it has an eye button that shows it, and while shown it can be copied (issue
     /// 204: "A button to see what is being typed when extracting or creating a password protected compressed file").
     masked: bool,
@@ -81,6 +85,7 @@ pub struct DialogView {
     glass: Option<crate::glass_watch::PopupGlass>,
     _glass_watch: Option<Task<()>>,
     _sub: Option<Subscription>,
+    _paths_sub: Option<Subscription>,
 }
 
 /// A dialog laid out around a big symbol, as Windows' own "File In Use" is: the symbol on the left; on the right the title, the item
@@ -119,7 +124,35 @@ pub fn show_with(
     window: &mut Window,
     cx: &mut App,
 ) {
-    show_inner(title, message, input, false, choices, Vec::new(), buttons, None, window, cx)
+    show_inner(title, message, input, None, false, choices, Vec::new(), buttons, None, window, cx)
+}
+
+/// The new-folder dialog: one path by default; its check box turns the field into one path per line.
+/// The handler gets `(text, several)`; it can return an error to keep the dialog open.
+pub fn show_folder_paths(
+    initial: String,
+    run: impl Fn(String, bool, &mut Window, &mut App) -> Result<(), String> + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let many = Rc::new(Cell::new(false));
+    let chosen = many.clone();
+    let create = Button::new(crate::t!("Oluştur"), Kind::Primary, move |value, window, cx| {
+        run(value.unwrap_or_default(), chosen.get(), window, cx)
+    });
+    show_inner(
+        crate::t!("Yeni klasör"),
+        None,
+        None,
+        Some((initial, crate::t!("Yol girin").to_string(), many)),
+        false,
+        Vec::new(),
+        Vec::new(),
+        vec![create, Button::cancel()],
+        None,
+        window,
+        cx,
+    )
 }
 
 /// A plain notice with one button.
@@ -176,18 +209,18 @@ pub fn pick_rich(
             })
         })
         .collect();
-    show_inner(title, Some(message), None, false, Vec::new(), Vec::new(), buttons, rich, window, cx);
+    show_inner(title, Some(message), None, None, false, Vec::new(), Vec::new(), buttons, rich, window, cx);
     rx
 }
 
 /// A dialog whose text box hides what is typed (passwords).
 pub fn show_secret(title: impl Into<SharedString>, message: Option<String>, placeholder: String, buttons: Vec<Button>, window: &mut Window, cx: &mut App) {
-    show_inner(title, message, Some((String::new(), placeholder)), true, Vec::new(), Vec::new(), buttons, None, window, cx)
+    show_inner(title, message, Some((String::new(), placeholder)), None, true, Vec::new(), Vec::new(), buttons, None, window, cx)
 }
 
 /// A dialog with a list of check boxes (a long list scrolls).
 pub fn show_checks(title: impl Into<SharedString>, message: Option<String>, checks: Vec<Check>, buttons: Vec<Button>, window: &mut Window, cx: &mut App) {
-    show_inner(title, message, None, false, Vec::new(), checks, buttons, None, window, cx)
+    show_inner(title, message, None, None, false, Vec::new(), checks, buttons, None, window, cx)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -195,6 +228,7 @@ fn show_inner(
     title: impl Into<SharedString>,
     message: Option<String>,
     input: Option<(String, String)>,
+    paths: Option<(String, String, Rc<Cell<bool>>)>,
     masked: bool,
     choices: Vec<Choice>,
     checks: Vec<Check>,
@@ -204,7 +238,7 @@ fn show_inner(
     cx: &mut App,
 ) {
     let restore = window.focused(cx);
-    let parts = Parts { title: title.into(), message, input, masked, choices, checks, buttons, rich };
+    let parts = Parts { title: title.into(), message, input, paths, masked, choices, checks, buttons, rich };
     // on HyperGlass the dialog is a window of its own on the same glass: a dialog drawn inside the window can
     // only be a plain card over it
     let owner_hwnd = crate::look::window::hwnd_of(window);
@@ -224,6 +258,7 @@ struct Parts {
     title: SharedString,
     message: Option<String>,
     input: Option<(String, String)>,
+    paths: Option<(String, String, Rc<Cell<bool>>)>,
     masked: bool,
     choices: Vec<Choice>,
     checks: Vec<Check>,
@@ -305,9 +340,14 @@ fn snap_pointer(view: &Entity<DialogView>, window: &mut Window, cx: &mut App) {
 }
 
 fn focus_view(view: &Entity<DialogView>, window: &mut Window, cx: &mut App) {
-    match view.read(cx).input.clone() {
-        Some(i) => i.update(cx, |s, cx| s.focus(window, cx)),
-        None => window.focus(&view.read(cx).focus.clone(), cx),
+    let (input, paths) = {
+        let v = view.read(cx);
+        (v.input.clone(), v.paths.clone())
+    };
+    match (input, paths) {
+        (Some(i), _) => i.update(cx, |s, cx| s.focus(window, cx)),
+        (_, Some(i)) => i.update(cx, |s, cx| s.focus(window, cx)),
+        _ => window.focus(&view.read(cx).focus.clone(), cx),
     }
 }
 
@@ -316,7 +356,7 @@ const PLAIN_W: f32 = 440.;
 const RICH_W: f32 = 520.;
 
 fn make_view(parts: Parts, owner: Option<AnyWindowHandle>, window: &mut Window, cx: &mut App) -> Entity<DialogView> {
-    let Parts { title, message, input, masked, choices, checks, buttons, rich } = parts;
+    let Parts { title, message, input, paths, masked, choices, checks, buttons, rich } = parts;
     cx.new(|cx| {
         let input = input.map(|(initial, placeholder)| {
             cx.new(|cx| {
@@ -336,14 +376,36 @@ fn make_view(parts: Parts, owner: Option<AnyWindowHandle>, window: &mut Window, 
                 }
             })
         });
+        let (paths, paths_many) = match paths {
+            Some((initial, placeholder, many)) => {
+                let selected = initial.len();
+                let state = cx.new(|cx| {
+                    let mut s = TextareaState::new(window, cx).auto_grow(1, 6).placeholder(placeholder).soft_wrap(false);
+                    s.set_value(initial, window, cx);
+                    s.set_selected_range(0..selected, cx);
+                    s
+                });
+                (Some(state), Some(many))
+            }
+            None => (None, None),
+        };
+        let paths_sub = paths.as_ref().map(|i| {
+            cx.subscribe_in(i, window, |this: &mut DialogView, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) && this.error.take().is_some() {
+                    cx.notify();
+                }
+            })
+        });
         let main = main_button(&buttons.iter().map(|b| b.kind).collect::<Vec<_>>());
-        let keyed = if input.is_some() { None } else { main.or(Some(0)) };
+        let keyed = if input.is_some() || paths.is_some() { None } else { main.or(Some(0)) };
         let snap_ix = main.or(if buttons.is_empty() { None } else { Some(0) });
         DialogView {
             title: title.into(),
             message: message.map(Into::into),
             error: None,
             input,
+            paths,
+            paths_many,
             masked,
             choices,
             checks,
@@ -357,6 +419,7 @@ fn make_view(parts: Parts, owner: Option<AnyWindowHandle>, window: &mut Window, 
             glass: None,
             _glass_watch: None,
             _sub: sub,
+            _paths_sub: paths_sub,
         }
     })
 }
@@ -424,7 +487,10 @@ pub fn close(window: &mut Window, cx: &mut App) {
 
 impl DialogView {
     fn value(&self, cx: &App) -> Option<String> {
-        self.input.as_ref().map(|i| i.read(cx).value().to_string())
+        self.input
+            .as_ref()
+            .map(|i| i.read(cx).value().to_string())
+            .or_else(|| self.paths.as_ref().map(|i| i.read(cx).value().to_string()))
     }
 
     fn press(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -507,6 +573,29 @@ impl Render for DialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::for_window(window);
         let windowed = self.owner.is_some();
+        let paths_many = self.paths_many.as_ref().map(|cell| {
+            let on = cell.get();
+            let toggle = cell.clone();
+            let mark = div()
+                .size(px(16.))
+                .flex_shrink_0()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(if on { p.accent } else { p.border })
+                .when(on, |d| d.bg(p.accent).flex().items_center().justify_center().child(Icon::new(IconName::Check).size(px(12.)).text_color(p.accent_text)));
+            h_flex()
+                .id("dlg-folder-paths-many")
+                .h(px(28.))
+                .gap_2()
+                .items_center()
+                .cursor_pointer()
+                .child(mark)
+                .child(div().text_sm().child(crate::t!("Birden çok klasör oluştur (satır başına bir yol)")))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    toggle.set(!toggle.get());
+                    cx.notify();
+                }))
+        });
         let mut buttons = h_flex().gap_2().justify_end();
         for (ix, b) in self.buttons.iter().enumerate() {
             let (bg, fg) = match b.kind {
@@ -591,9 +680,19 @@ impl Render for DialogView {
             .on_action(cx.listener(|this, _: &crate::actions::DialogNext, window, cx| this.step(1, window, cx)))
             .on_action(cx.listener(|this, _: &crate::actions::DialogPrev, window, cx| this.step(-1, window, cx)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                let in_paths = this.paths.as_ref().is_some_and(|i| i.read(cx).focus_handle(cx).is_focused(window));
+                let several = this.paths_many.as_ref().is_some_and(|m| m.get());
+                // One path: Enter confirms. Several: Enter is a line break and Ctrl+Enter confirms.
+                if in_paths && ev.keystroke.key == "enter" && !ev.is_held && (!several || ev.keystroke.modifiers.control) {
+                    this.press_primary(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 // (the text box keeps its own keys while it has the keyboard)
-                let in_box = this.input.as_ref().is_some_and(|i| i.read(cx).focus_handle(cx).is_focused(window));
+                let in_box = this.input.as_ref().is_some_and(|i| i.read(cx).focus_handle(cx).is_focused(window))
+                    || this.paths.as_ref().is_some_and(|i| i.read(cx).focus_handle(cx).is_focused(window));
                 match ev.keystroke.key.as_str() {
                     "escape" => {
                         close(window, cx);
@@ -666,6 +765,11 @@ impl Render for DialogView {
                                     .border_color(if self.error.is_some() { p.danger } else { p.accent })
                                     .child(crate::text_menu::input(i).appearance(false).when(self.masked, |d| d.mask_toggle()))
                             }))
+                            .children(self.paths.as_ref().map(|i| {
+                                let several = self.paths_many.as_ref().is_some_and(|m| m.get());
+                                Textarea::new(i).h(px(if several { 132. } else { 34. })).bordered(true)
+                            }))
+                            .children(paths_many)
                             .children(self.error.clone().map(|e| div().text_xs().text_color(p.danger).child(e)))
                             .children(choice_rows)
                             .when(!self.checks.is_empty(), |d| d.child(self.check_list(&p, cx))),

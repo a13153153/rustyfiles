@@ -1127,7 +1127,7 @@ impl FolderView {
         self.current_dir().or_else(|| items.first().and_then(|p| p.parent()).map(|p| p.to_path_buf()))
     }
 
-    pub fn show_native_menu(&mut self, background: bool, cx: &mut Context<Self>) {
+    pub fn show_native_menu(&mut self, background: bool, window: &mut Window, cx: &mut Context<Self>) {
         let items = if background { Vec::new() } else { self.selection_paths() };
         let Some(dir) = self.menu_dir(&items) else { return };
         let background = background || items.is_empty();
@@ -1205,6 +1205,7 @@ impl FolderView {
         }
         let tag_items = items.clone();
         let paste_dir_ui = dir.clone();
+        let owner_window = window.window_handle();
         let (tx, rx) = oneshot::channel::<(MenuOutcome, Option<(Vec<PathBuf>, Transfer)>)>();
         // (until the menu is answered: see `native_menu`)
         self.native_menu = true;
@@ -1239,6 +1240,12 @@ impl FolderView {
                 v.native_menu = false;
                 cx.notify();
             });
+            if outcome == MenuOutcome::Custom(MENU_NEW_FOLDER) {
+                let _ = owner_window.update(cx, |_, window, cx| {
+                    let _ = this.update(cx, |v, cx| v.create_new_folder(window, cx));
+                });
+                return;
+            }
             let _ = this.update(cx, |v, cx| match outcome {
                 MenuOutcome::Custom(MENU_PASTE) => {
                     if let Some((paths, kind)) = clip {
@@ -1251,7 +1258,7 @@ impl FolderView {
                     v.request_rename();
                     cx.notify();
                 }
-                MenuOutcome::Custom(MENU_NEW_FOLDER) => v.create_new(true, cx),
+                MenuOutcome::Custom(MENU_NEW_FOLDER) => unreachable!(),
                 MenuOutcome::Custom(MENU_NEW_TEXT) => v.create_new(false, cx),
                 MenuOutcome::Custom(MENU_COPY_PATH) => v.copy_path(cx),
                 MenuOutcome::Custom(MENU_TERMINAL) => crate::ctx_menu::open_terminal(target_dir.clone()),

@@ -148,7 +148,7 @@ pub struct MiddleIsland {
     dirty: bool,
     /// The icon the pointer is on (for the hover preview), and where the items lie AT REST (logical px from the island's left edge): a
     /// preview or a menu is anchored on the icon's rest centre, which does not move while the icons grow and shrink under the pointer
-    /// (a preview opens 400 ms after the pointer came, when the bell is still easing in, and the pointer then goes into the preview, so
+    /// (a preview opens shortly after the pointer came, while the bell is still easing in, and the pointer then goes into the preview, so
     /// the bell shrinks away).
     hover_ix: Option<usize>,
     /// The sound level the wheel last set for an app, drawn on its icon for a moment.

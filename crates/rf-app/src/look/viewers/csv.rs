@@ -4,6 +4,7 @@
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use unicode_width::UnicodeWidthStr;
 
 use crate::look::viewer::{Prepared, Probe, Viewer};
 
@@ -19,7 +20,7 @@ pub struct CsvViewer {
 
 struct Table {
     rows: Vec<Vec<String>>,
-    /// Column widths in characters (capped).
+    /// Column widths in monospace cells (capped).
     widths: Vec<usize>,
     /// Rows in the file beyond those shown.
     more: usize,
@@ -95,7 +96,9 @@ fn load(path: &std::path::Path) -> std::io::Result<Table> {
     use std::io::Read;
     let mut buf = Vec::new();
     std::fs::File::open(path)?.take(READ_MAX).read_to_end(&mut buf)?;
-    let text = String::from_utf8_lossy(&buf).into_owned();
+    // The first non-ASCII cell may be well past the first rows of a table.
+    let (encoding, bom) = rf_core::textload::detect(&buf);
+    let (text, _) = encoding.decode_without_bom_handling(&buf[bom..]);
     let text = text.trim_start_matches('\u{feff}');
     let sep = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("tsv")) { '\t' } else {
         // (64 KB, cut back to a character boundary: a multi-byte letter may straddle it)
@@ -110,7 +113,7 @@ fn load(path: &std::path::Path) -> std::io::Result<Table> {
     let mut widths = vec![3usize; cols];
     for r in rows.iter().take(500) {
         for (i, f) in r.iter().enumerate() {
-            widths[i] = widths[i].max(f.chars().count().min(40));
+            widths[i] = widths[i].max(f.as_str().width().min(40));
         }
     }
     Ok(Table { rows, widths, more })
@@ -212,6 +215,22 @@ impl Viewer for CsvViewer {
 #[cfg(test)]
 mod tests {
     use super::{detect, parse};
+
+    #[test]
+    fn loads_gbk_csv_and_tsv() {
+        let csv = b"\xce\xef\xc6\xb7\xc3\xfb\xb3\xc6,\xca\xfd\xc1\xbf\r\n\xc7\xe0\xcd\xad\xbd\xa3,12\r\n";
+        for (ext, separator) in [("csv", b','), ("tsv", b'\t')] {
+            let path = std::env::temp_dir().join(format!("rf-csv-gbk-{}.{ext}", std::process::id()));
+            let bytes: Vec<_> = csv.iter().map(|&b| if b == b',' { separator } else { b }).collect();
+            std::fs::write(&path, bytes).unwrap();
+            let result = super::load(&path);
+            std::fs::remove_file(path).unwrap();
+            let table = result.unwrap();
+            assert_eq!(table.rows[0], ["物品名称", "数量"]);
+            assert_eq!(table.rows[1], ["青铜剑", "12"]);
+            assert_eq!(table.widths, [8, 4]);
+        }
+    }
 
     #[test]
     fn separators_and_quotes() {

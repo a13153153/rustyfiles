@@ -137,6 +137,7 @@ pub struct PopupGlass {
     started: Instant,
     /// The engine has been told about the window (and must be told to let go of it).
     attached: bool,
+    native: bool,
     /// Failed or never attached: the popup keeps its plain fill and the engine is not asked again.
     gave_up: bool,
 }
@@ -157,7 +158,9 @@ impl PopupGlass {
     /// [`start_panel`](Self::start_panel) for a small panel that wants a THIN edge: the glass's rim band is at most `rim_cap` CSS px
     /// wide (`rf_win::glass::set_rim_cap`, set before the window is attached; it goes when the glass is released).
     pub fn start_panel_thin_rim(hwnd: isize, dark: bool, rim_cap: f32) -> PopupGlass {
-        rf_win::glass::set_rim_cap(hwnd, Some(rim_cap));
+        if !crate::dock::look::system_blur() {
+            rf_win::glass::set_rim_cap(hwnd, Some(rim_cap));
+        }
         Self::start_with(hwnd, dark, true)
     }
 
@@ -195,7 +198,7 @@ impl PopupGlass {
 
     /// A popup that never gets glass: it keeps its plain fill and the engine is not asked.
     fn without_glass(hwnd: isize) -> PopupGlass {
-        let mut g = PopupGlass { hwnd, machine: Machine::default(), started: Instant::now(), attached: false, gave_up: true };
+        let mut g = PopupGlass { hwnd, machine: Machine::default(), started: Instant::now(), attached: false, native: false, gave_up: true };
         g.machine.attach_failed(0);
         g
     }
@@ -205,7 +208,7 @@ impl PopupGlass {
     }
 
     fn start_with_options(hwnd: isize, dark: bool, round: bool, shaped: Option<rf_win::glass::GlassOptions>) -> PopupGlass {
-        let mut g = PopupGlass { hwnd, machine: Machine::default(), started: Instant::now(), attached: false, gave_up: false };
+        let mut g = PopupGlass { hwnd, machine: Machine::default(), started: Instant::now(), attached: false, native: false, gave_up: false };
         // (respect `RUSTYFILES_NO_BACKDROP` without tying HyperGlass to Windows 11's `DWMWA_SYSTEMBACKDROP_TYPE`, see `dock/backdrop.rs`)
         if hwnd == 0 || !crate::settings::glass_available() {
             g.machine.attach_failed(0);
@@ -219,6 +222,17 @@ impl PopupGlass {
             rf_win::window::set_round_corners(hwnd);
         } else {
             rf_win::window::set_small_corners(hwnd);
+        }
+        if crate::dock::look::system_blur() {
+            let bounds = shaped.as_ref().and_then(|opts| opts.shape.zip(opts.radius_px));
+            g.native = rf_win::dock::system_blur::attach(hwnd, bounds);
+            if g.native {
+                g.machine.phase = Phase::Running;
+            } else {
+                g.machine.attach_failed(0);
+                g.gave_up = true;
+            }
+            return g;
         }
         let attached = match shaped {
             Some(opts) => rf_win::glass::attach_with(hwnd, opts),
@@ -244,9 +258,9 @@ impl PopupGlass {
         self.machine.fallback()
     }
 
-    /// Nothing more to watch (the glass failed for good).
+    /// Native composition updates itself. Capture needs polling until it gives up.
     pub fn done(&self) -> bool {
-        self.gave_up
+        self.gave_up || self.native
     }
 
     /// The glass runs: it is looked at slowly (a lost device is noticed within half a second); before that, quickly.
@@ -274,6 +288,10 @@ impl PopupGlass {
     }
 
     fn release_glass(&mut self) {
+        if self.native {
+            rf_win::dock::system_blur::detach(self.hwnd);
+            self.native = false;
+        }
         if self.attached {
             rf_win::glass::detach(self.hwnd);
             self.attached = false;

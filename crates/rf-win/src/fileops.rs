@@ -290,6 +290,71 @@ pub fn new_folder(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
     Ok(p)
 }
 
+/// Result of making a folder path. `created` is outermost first and contains only folders this
+/// call actually made (not parents another process made at the same time).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnsuredFolders {
+    pub target: PathBuf,
+    pub created: Vec<PathBuf>,
+    pub existed: bool,
+}
+
+/// Creates `target` and every missing parent, one level at a time. A permission-denied level is
+/// handed to Explorer's engine so protected folders keep the same elevation behaviour as
+/// [`new_folder`]. On failure, folders made by this call are removed again while they are empty.
+pub fn ensure_folder_tree(target: &Path) -> anyhow::Result<EnsuredFolders> {
+    let target = target.to_path_buf();
+    let mut missing = Vec::new();
+    let mut cur = target.as_path();
+    loop {
+        match std::fs::metadata(cur) {
+            Ok(m) if m.is_dir() => break,
+            Ok(_) => anyhow::bail!("Hedef bir klasör değil, aynı adlı bir dosya var"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                missing.push(cur.to_path_buf());
+                match cur.parent() {
+                    Some(parent) if !parent.as_os_str().is_empty() => cur = parent,
+                    _ => break,
+                }
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    missing.reverse();
+    let mut created = Vec::new();
+    for path in missing {
+        let made = match std::fs::create_dir(&path) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && path.is_dir() => false,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => match new_item_by_shell(&path, true) {
+                Ok(()) if path.is_dir() => true,
+                Ok(()) => {
+                    rollback_empty_dirs(&created);
+                    anyhow::bail!("Hedef klasör oluşturulamadı")
+                }
+                Err(e) => {
+                    rollback_empty_dirs(&created);
+                    return Err(e);
+                }
+            },
+            Err(e) => {
+                rollback_empty_dirs(&created);
+                return Err(e.into());
+            }
+        };
+        if made {
+            created.push(path);
+        }
+    }
+    Ok(EnsuredFolders { target, existed: created.is_empty(), created })
+}
+
+fn rollback_empty_dirs(created: &[PathBuf]) {
+    for path in created.iter().rev() {
+        let _ = std::fs::remove_dir(path);
+    }
+}
+
 pub fn new_text_file(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
     let p = unique_name(dir, name, ".txt");
     match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
@@ -600,6 +665,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_folder_tree_reports_only_what_it_created() {
+        let d = scratch("folder-tree");
+        std::fs::create_dir_all(d.join("kept")).unwrap();
+        let target = d.join(r"kept\one\two");
+        let made = ensure_folder_tree(&target).unwrap();
+        assert_eq!(made.target, target);
+        assert!(!made.existed);
+        assert_eq!(made.created, [d.join(r"kept\one"), d.join(r"kept\one\two")]);
+
+        let again = ensure_folder_tree(&target).unwrap();
+        assert!(again.existed);
+        assert!(again.created.is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_file_in_the_way_is_not_changed() {
+        let d = scratch("folder-tree-file");
+        std::fs::write(d.join("taken"), b"keep").unwrap();
+        let err = ensure_folder_tree(&d.join(r"taken\inner")).unwrap_err().to_string();
+        assert!(err.contains("Hedef bir klasör değil"), "{err}");
+        assert_eq!(std::fs::read(d.join("taken")).unwrap(), b"keep");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

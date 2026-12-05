@@ -40,6 +40,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Sekmeyi kapat", "Close tab"),
     ("Kapatılan sekmeyi yeniden aç", "Reopen closed tab"),
     ("Yeni klasör", "New folder"),
+    ("Birden çok klasör oluştur (satır başına bir yol)", "Create multiple folders (one path per line)"),
     ("Yeni metin belgesi", "New text document"),
     ("Yenile", "Refresh"),
     ("Geri", "Back"),

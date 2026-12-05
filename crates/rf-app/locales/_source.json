@@ -15237,5 +15237,23 @@
   "key": "Bu pencere «{name}» oturumu: Kaydet onu bu penceredeki sekmelerle günceller. Yeni bir oturum için başka bir ad yazın.",
   "tr": "Bu pencere «{name}» oturumu: Kaydet onu bu penceredeki sekmelerle günceller. Yeni bir oturum için başka bir ad yazın.",
   "en": "This window is the session “{name}”: Save updates it with this window's tabs. Type another name to save a new session."
+ },
+ {
+  "id": "1057e3ae",
+  "key": "Birden çok klasör oluştur (satır başına bir yol)",
+  "tr": "Birden çok klasör oluştur (satır başına bir yol)",
+  "en": "Create multiple folders (one path per line)"
+ },
+ {
+  "id": "0f220cd4",
+  "key": "Kenar çubuğu simge şeridi",
+  "tr": "Kenar çubuğu simge şeridi",
+  "en": "Sidebar icon rail"
+ },
+ {
+  "id": "4502c7f3",
+  "key": "Açıkken kenar çubuğu dar bir simge şeridine dönüşür ve üstüne gelince açılır. Kenarını sürükleyerek de değiştirebilirsiniz.",
+  "tr": "Açıkken kenar çubuğu dar bir simge şeridine dönüşür ve üstüne gelince açılır. Kenarını sürükleyerek de değiştirebilirsiniz.",
+  "en": "When on, collapses the sidebar into a narrow icon rail that slides out on hover. You can also drag its edge to switch."
  }
 ]

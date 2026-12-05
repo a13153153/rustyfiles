@@ -64,6 +64,7 @@ pub struct IslandGlass {
     /// The dock's "solid background" (`look::plain`): no glass at all, the island paints its own opaque fill. Apart from `hidden`, which
     /// the magnification switches on and off.
     plain: bool,
+    native: bool,
 }
 
 /// Settings › Dock: the glass's tone follows what is behind it (`Settings::dock_adaptive_tone`, on by default). Set by the host when
@@ -80,7 +81,7 @@ fn adaptive() -> bool {
 
 impl IslandGlass {
     pub fn new() -> IslandGlass {
-        IslandGlass { hwnd: 0, machine: Machine::default(), tone: Tone::new(true), scale: 1.0, shape: NO_SHAPE, sent_dark: true, sent_radius: rf_win::dock::layout::DEFAULT_RADIUS, attached: false, hidden: false, plain: super::look::plain() }
+        IslandGlass { hwnd: 0, machine: Machine::default(), tone: Tone::new(true), scale: 1.0, shape: NO_SHAPE, sent_dark: true, sent_radius: rf_win::dock::layout::DEFAULT_RADIUS, attached: false, hidden: false, plain: super::look::plain(), native: false }
     }
 
     /// Puts the glass away (`true`) or back: the engine is told at once, and only when something differs. The remembered shape is
@@ -90,9 +91,7 @@ impl IslandGlass {
             return;
         }
         self.hidden = hidden;
-        if self.attached {
-            rf_win::glass::set_options(self.hwnd, self.engine_options());
-        }
+        self.apply_geometry();
     }
 
     /// The "solid background" switch for this island: the engine draws nothing and the island its own opaque fill (`fallback`).
@@ -101,9 +100,7 @@ impl IslandGlass {
             return;
         }
         self.plain = plain;
-        if self.attached {
-            rf_win::glass::set_options(self.hwnd, self.engine_options());
-        }
+        self.apply_geometry();
     }
 
     pub fn plain(&self) -> bool {
@@ -119,7 +116,19 @@ impl IslandGlass {
     /// tint (`poll_tone`, `sync`) and the shape (`set_shape`) change the SAME options value: every change of one is sent with the
     /// current value of the other, so neither can undo the other.
     fn engine_options(&self) -> GlassOptions {
-        options(self.sent_dark, self.scale, if self.hidden || self.plain { NO_SHAPE } else { self.shape })
+        options(self.sent_dark, self.scale, self.visible_shape())
+    }
+
+    fn visible_shape(&self) -> [f32; 4] {
+        if self.hidden || self.plain { NO_SHAPE } else { self.shape }
+    }
+
+    fn apply_geometry(&self) {
+        if self.native {
+            rf_win::dock::system_blur::set_shape(self.hwnd, self.visible_shape(), radius_px(self.scale));
+        } else if self.attached {
+            rf_win::glass::set_options(self.hwnd, self.engine_options());
+        }
     }
 
     /// Where the glass is in the window (device px: x, y, w, h). Before the glass runs this is only remembered (it is what the glass
@@ -131,8 +140,8 @@ impl IslandGlass {
             return;
         }
         self.shape = shape;
-        if self.attached && !self.hidden && !self.plain {
-            rf_win::glass::set_options(self.hwnd, self.engine_options());
+        if !self.hidden && !self.plain {
+            self.apply_geometry();
         }
     }
 
@@ -147,7 +156,7 @@ impl IslandGlass {
     }
 
     pub fn settled(&self) -> bool {
-        self.machine.settled()
+        super::look::system_blur() || self.machine.settled()
     }
 
     /// The colours the island paints with at `now_ms`: the system's while the glass is not running, otherwise those that suit what
@@ -206,7 +215,13 @@ impl IslandGlass {
         self.tone = Tone::new(dark);
         self.scale = scale;
         self.machine = Machine::default();
-        self.attach(now_ms);
+        if super::look::system_blur() {
+            if crate::settings::glass_available() {
+                self.native = rf_win::dock::system_blur::attach(hwnd, Some((self.visible_shape(), radius_px(scale))));
+            }
+        } else {
+            self.attach(now_ms);
+        }
     }
 
     fn attach(&mut self, now_ms: u64) {
@@ -241,7 +256,7 @@ impl IslandGlass {
         self.scale = scale;
         let known = adaptive() && self.attached && !self.machine.fallback() && rf_win::glass::backdrop_luma(self.hwnd).is_some();
         self.tone.set_system(dark, known, now_ms);
-        if !self.attached {
+        if !self.attached && !self.native {
             return;
         }
         let radius_changed = (rf_win::dock::layout::radius() - self.sent_radius).abs() > 0.01;
@@ -249,7 +264,7 @@ impl IslandGlass {
             // the radius is in device px: it follows the DPI and the setting (this also carries the tint and the shape)
             self.sent_dark = self.tone.glass_dark();
             self.sent_radius = rf_win::dock::layout::radius();
-            rf_win::glass::set_options(self.hwnd, self.engine_options());
+            self.apply_geometry();
         } else {
             self.send_tint();
         }
@@ -277,6 +292,10 @@ impl IslandGlass {
 
     /// Takes the glass off the window (the capture exclusion goes with it). Safe to call twice, and without glass.
     pub fn release(&mut self) {
+        if self.native {
+            rf_win::dock::system_blur::detach(self.hwnd);
+            self.native = false;
+        }
         if self.attached {
             rf_win::glass::detach(self.hwnd);
             self.attached = false;

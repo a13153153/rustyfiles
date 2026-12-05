@@ -54,6 +54,7 @@ chrono.workspace = true
 windows.workspace = true
 unicode-bidi = "0.3"
 unicode-segmentation = "1"
+unicode-width = "0.2"
 
 [dev-dependencies]
 png = "0.18"

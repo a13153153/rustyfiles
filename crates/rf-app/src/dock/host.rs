@@ -1950,6 +1950,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     let prefs = Prefs::of(cx.global::<Settings>());
     // (before the islands are made: each glass takes the switch when it is made)
     super::look::set_plain(prefs.opaque);
+    super::look::init_system_blur(cx.global::<Settings>().dock_system_blur);
     super::backdrop::set_adaptive(cx.global::<Settings>().dock_adaptive_tone);
     // (before the islands are made: their widths depend on it)
     super::plan::set_search_mode(prefs.search);

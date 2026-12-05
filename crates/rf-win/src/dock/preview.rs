@@ -4,7 +4,8 @@
 //! The app side (`rf-app/src/dock/hover_preview.rs`) feeds the machine from the icons' hover events and carries the answers out.
 //!
 //! THE RULES (what a user sees):
-//! * the pointer rests on a RUNNING app's icon for [`DWELL_MS`] (80 ms: at once to the eye, so that two windows of an app are seen the moment the pointer is on it; it was 400 ms until a user asked; a pointer that only crosses the icon on its way still opens nothing): the preview opens;
+//! * the pointer rests on a RUNNING app's icon for [`DWELL_MS`] (40 ms: effectively immediate, while a pointer that only crosses the
+//!   icon on its way still opens nothing): the preview opens;
 //! * while it is open, RESTING the pointer on another running app's icon for [`SWAP_MS`] swaps the preview. It was at once, and a
 //!   preview of several windows is wider than its icon: on the way from the icon to a card at the side the pointer crosses the
 //!   neighbouring icons, and the preview turned into a neighbour's under it. A pointer that only crosses an icon swaps nothing;
@@ -19,7 +20,7 @@
 use super::layout::{Rect, px};
 
 /// How long the pointer must rest on an icon before its preview opens.
-pub const DWELL_MS: u64 = 80;
+pub const DWELL_MS: u64 = 40;
 /// How long the preview stays after the pointer has left the icon and the preview.
 pub const GRACE_MS: u64 = 300;
 /// How long the pointer must rest on ANOTHER running app's icon before the open preview becomes that app's. Longer than a pointer
