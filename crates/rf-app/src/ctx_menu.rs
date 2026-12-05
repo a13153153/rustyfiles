@@ -1175,9 +1175,11 @@ fn own_new_text(me: &Me) -> Item {
     Item::action(t!("Metin belgesi"), icon(L::FileText), act(me, |v, _, cx| v.create_new(false, cx)))
 }
 
-/// The order of the New menu: Folder and Shortcut first, a line, then every kind of file by its name, A to Z, ours (Text document)
-/// among them. The shell lists its templates by their extension (.bmp, .cdr ... .txt, .zip), which reads as no order at all (issue
-/// 369). `labels` are the shell templates' names; the answer is where each goes, with `None` for Text document's place.
+/// The order of the shell-backed part of New: Shortcut first, a line, then every kind of file by
+/// its name, A to Z, ours (Text document) among them. The toolbar prepends Folder; the background
+/// submenu deliberately does not. The shell lists templates by extension (.bmp, .cdr ... .txt,
+/// .zip), which reads as no order at all (issue 369). `labels` are the shell templates' names; the
+/// answer is where each goes, with `None` for Text document's place.
 fn new_menu_order(labels: &[&str], text_label: &str) -> Vec<Option<usize>> {
     let mut order: Vec<Option<usize>> = (0..labels.len()).map(Some).chain(std::iter::once(None)).collect();
     let name = |o: &Option<usize>| o.map_or(text_label, |i| labels[i]);

@@ -694,6 +694,15 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_level_rolls_back_the_empty_parents_it_made() {
+        let d = scratch("folder-tree-rollback");
+        let parent = d.join("made-by-this-call");
+        assert!(ensure_folder_tree(&parent.join("bad*name")).is_err());
+        assert!(!parent.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_paused_copy_of_the_shells_engine_waits_until_it_is_resumed() {
         if guard::not_run_without_shell("fileops::tests::a_paused_copy_of_the_shells_engine_waits_until_it_is_resumed") {
             return;
