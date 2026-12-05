@@ -3,7 +3,8 @@
 //!
 //! Top to bottom: today's long date; the month with the buttons to the month before and after (a click on the month's name goes back to
 //! today); the month grid (six rows, the week starts on the user's own first day, today filled with the accent, the days of the
-//! neighbouring months dimmed, no week numbers); the time WITH SECONDS; and "Tarih ve saat ayarları", which opens Windows' page for it.
+//! neighbouring months dimmed, no week numbers; in Simplified Chinese, a second line has the lunar date, festival or solar term and
+//! published rest/work markers); the time WITH SECONDS; and "Tarih ve saat ayarları", which opens Windows' page for it.
 //!
 //! NOT IN THIS VERSION: an agenda (there is no source of events that works without an account), other time zones, alarms.
 //!
@@ -23,7 +24,7 @@ use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_win::dock::calendar::{self, Date, Grid, Key, Lang};
+use rf_win::dock::calendar::{self, ChinaWorkday, ChineseDay, Date, Grid, Key, Lang};
 use rf_win::dock::clock;
 use rf_win::dock::panel::{self as geo, CloseCause};
 
@@ -59,7 +60,15 @@ pub fn size() -> (f32, f32) {
 
 /// The language of the names.
 pub fn lang() -> Lang {
-    if crate::i18n::is_tr() { Lang::Tr } else { Lang::En }
+    lang_for_code(crate::i18n::active().code())
+}
+
+fn lang_for_code(code: &str) -> Lang {
+    match code {
+        "tr" => Lang::Tr,
+        "zh-Hans" => Lang::ZhHans,
+        _ => Lang::En,
+    }
 }
 
 /// The chosen day and today: what the keys and the buttons change.
@@ -128,6 +137,9 @@ pub struct CalView {
     stops: RefCell<HashMap<(&'static str, usize), FocusHandle>>,
     model: CalModel,
     first_dow: u8,
+    /// The visible Chinese date data. The panel redraws every second, so calculate the 42 cells only when the shown month changes.
+    chinese_key: Option<(i32, u8, u8)>,
+    chinese_days: HashMap<Date, ChineseDay>,
     /// The user's time pattern with seconds, and the AM / PM words, read when the panel opens.
     pattern: String,
     am: String,
@@ -150,6 +162,8 @@ impl CalView {
             stops: RefCell::new(HashMap::new()),
             model: CalModel::new(calendar::today()),
             first_dow: 0,
+            chinese_key: None,
+            chinese_days: HashMap::new(),
             pattern: "HH:mm:ss".into(),
             am: "AM".into(),
             pm: "PM".into(),
@@ -242,6 +256,20 @@ impl CalView {
 
     fn live(&self) -> bool {
         self.shown && !self.closing
+    }
+
+    fn refresh_chinese_days(&mut self, lang: Lang) {
+        if lang != Lang::ZhHans {
+            self.chinese_key = None;
+            self.chinese_days.clear();
+            return;
+        }
+        let key = (self.model.chosen.year, self.model.chosen.month, self.first_dow);
+        if self.chinese_key == Some(key) {
+            return;
+        }
+        self.chinese_days = self.model.grid(self.first_dow).iter().flatten().map(|cell| (cell.date, calendar::chinese_day(cell.date))).collect();
+        self.chinese_key = Some(key);
     }
 
     fn open_settings(&mut self, cx: &mut Context<Self>) {
@@ -341,7 +369,17 @@ impl CalView {
         let hover = look.pal.hover_fill().hsla();
         let mut heads = h_flex().h(px(HEAD_H)).flex_shrink_0();
         for wd in calendar::column_weekdays(self.first_dow) {
-            heads = heads.child(div().w(px(CELL_W)).flex().items_center().justify_center().text_xs().text_color(secondary).child(calendar::day_short(wd, lang)));
+            let weekend = lang == Lang::ZhHans && wd >= 5;
+            heads = heads.child(
+                div()
+                    .w(px(CELL_W))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(if weekend { rgb(0xd84949).into() } else { secondary })
+                    .child(calendar::day_short(wd, lang)),
+            );
         }
         let mut rows = v_flex().flex_shrink_0().child(heads);
         for (r, row) in self.model.grid(self.first_dow).iter().enumerate() {
@@ -357,6 +395,69 @@ impl CalView {
                     (secondary.opacity(0.55), None)
                 };
                 let ring = look.accent;
+                let chinese = self.chinese_days.get(&date);
+                let day = if lang == Lang::ZhHans {
+                    let label_color = if cell.today {
+                        look.on_accent.opacity(0.86)
+                    } else if !cell.in_month {
+                        secondary.opacity(0.48)
+                    } else if chinese.is_some_and(|d| d.special) {
+                        rgb(0xd84949).into()
+                    } else {
+                        text.opacity(0.78)
+                    };
+                    let badge = chinese.and_then(|d| d.workday).map(|mark| {
+                        let (word, color): (&str, Hsla) = match mark {
+                            ChinaWorkday::Rest => ("休", rgb(0xd84949).into()),
+                            ChinaWorkday::Work => ("班", rgb(0xd97706).into()),
+                        };
+                        let color = if cell.today { look.on_accent } else if cell.in_month { color } else { color.opacity(0.5) };
+                        div().absolute().top(px(1.)).right(px(2.)).text_size(px(8.)).line_height(px(9.)).text_color(color).child(word)
+                    });
+                    v_flex()
+                        .relative()
+                        .w(px(CELL_W - 4.0))
+                        .h(px(CELL_H - 2.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(8.))
+                        .border_2()
+                        .border_color(if chosen { ring } else { transparent_black() })
+                        .text_color(text)
+                        .when_some(fill, |d, f| d.bg(f).font_weight(FontWeight::SEMIBOLD))
+                        .when(fill.is_none(), |d| d.hover(move |s| s.bg(hover)))
+                        .child(div().h(px(16.)).line_height(px(16.)).text_size(px(13.)).child(date.day.to_string()))
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(12.))
+                                .px(px(2.))
+                                .truncate()
+                                .text_center()
+                                .line_height(px(12.))
+                                .text_size(px(9.))
+                                .font_weight(FontWeight::NORMAL)
+                                .text_color(label_color)
+                                .child(chinese.map_or("", |d| d.label.as_str()).to_owned()),
+                        )
+                        .children(badge)
+                        .into_any_element()
+                } else {
+                    div()
+                        .size(px(CELL_H - 4.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .border_2()
+                        .border_color(if chosen { ring } else { transparent_black() })
+                        .text_size(px(13.))
+                        .text_color(text)
+                        .when_some(fill, |d, f| d.bg(f).font_weight(FontWeight::SEMIBOLD))
+                        .when(fill.is_none(), |d| d.hover(move |s| s.bg(hover)))
+                        .child(date.day.to_string())
+                        .into_any_element()
+                };
                 line = line.child(
                     div()
                         .id(("cal-day", r * 7 + c))
@@ -366,21 +467,7 @@ impl CalView {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .child(
-                            div()
-                                .size(px(CELL_H - 4.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded_full()
-                                .border_2()
-                                .border_color(if chosen { ring } else { transparent_black() })
-                                .text_size(px(13.))
-                                .text_color(text)
-                                .when_some(fill, |d, f| d.bg(f).font_weight(FontWeight::SEMIBOLD))
-                                .when(fill.is_none(), |d| d.hover(move |s| s.bg(hover)))
-                                .child(date.day.to_string()),
-                        )
+                        .child(day)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.model.pick(date);
                             cx.notify();
@@ -429,6 +516,7 @@ impl Render for CalView {
         let (pal, _) = super::host::frame_palette(&self.island, window);
         let look = Look::of(pal);
         let lang = lang();
+        self.refresh_chinese_days(lang);
         // The island's glass is growing into this panel (`grow_host.rs`): the motion decides what is seen, the 120 ms easing stays out of it.
         let grown = super::grow_host::view_frame(super::panel::CALENDAR, cx);
         let fill = glass_watch::dock_panel_fill(look.dark, grown.map_or_else(|| self.popup.as_ref().is_none_or(|g| g.fallback()), |g| g.plain));
@@ -502,11 +590,16 @@ impl Render for CalView {
 #[cfg(test)]
 mod tests {
     // (not `use super::*`: that would bring GPUI's own `test` attribute in and take the place of the built-in one)
-    use super::{CalModel, height, ms_to_next_second};
-    use rf_win::dock::calendar::{Date, Key};
+    use super::{CalModel, height, lang_for_code, ms_to_next_second};
+    use rf_win::dock::calendar::{Date, Key, Lang};
 
     fn d(y: i32, m: u8, day: u8) -> Date {
         Date::new(y, m, day).unwrap()
+    }
+
+    #[test]
+    fn simplified_chinese_uses_the_chinese_calendar_names() {
+        assert_eq!(lang_for_code("zh-Hans"), Lang::ZhHans);
     }
 
     #[test]

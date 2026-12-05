@@ -11,20 +11,36 @@
 //! the user's own first day ([`first_day_of_week`], Windows' `LOCALE_IFIRSTDAYOFWEEK`: 0 is Monday, 6 is Sunday). Days of the
 //! neighbouring months are in the grid, marked `in_month: false` (the panel dims them). Week numbers are not shown.
 //!
-//! NAMES. The month and day names are this module's own tables, Turkish and English, picked by the app's language, not by the
-//! Windows region: the rest of the panel's words come from the app's language setting, and a mix of the two would read badly. Any
-//! other language of the app gets the English table. (Windows' locale API could give the names of any locale, at the price of the
-//! panel speaking Windows' language where the app speaks another.)
+//! NAMES. The month and day names are this module's own tables, Turkish, English and Simplified Chinese, picked by the app's language,
+//! not by the Windows region: the rest of the panel's words come from the app's language setting, and a mix of the two would read
+//! badly. Any other language of the app gets the English table. (Windows' locale API could give the names of any locale, at the price
+//! of the panel speaking Windows' language where the app speaks another.)
 
 /// The first and last year the panel goes to.
 pub const MIN_YEAR: i32 = 1900;
 pub const MAX_YEAR: i32 = 2100;
 
-/// The language of the names. Anything but Turkish is English.
+/// The language of the names. The view maps other app languages to English.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
     Tr,
     En,
+    ZhHans,
+}
+
+/// Mainland China's published schedule for a day. It is separate from weekends: a Sunday may be an adjusted workday.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChinaWorkday {
+    Rest,
+    Work,
+}
+
+/// The Chinese line under a Gregorian day. `special` distinguishes a festival or solar term from an ordinary lunar date.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChineseDay {
+    pub label: String,
+    pub special: bool,
+    pub workday: Option<ChinaWorkday>,
 }
 
 /// A day of the calendar.
@@ -169,32 +185,50 @@ pub fn column_weekdays(first_dow: u8) -> [u8; 7] {
 
 const MONTHS_TR: [&str; 12] = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
 const MONTHS_EN: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const MONTHS_ZH_HANS: [&str; 12] = ["一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月"];
 const DAYS_TR: [&str; 7] = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"];
 const DAYS_EN: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const DAYS_ZH_HANS: [&str; 7] = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"];
 const DAYS_SHORT_TR: [&str; 7] = ["Pt", "Sa", "Ça", "Pe", "Cu", "Ct", "Pz"];
 const DAYS_SHORT_EN: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+const DAYS_SHORT_ZH_HANS: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
 
 /// A month's name (1 January .. 12 December). An impossible number gives an empty name.
 pub fn month_name(month: u8, lang: Lang) -> &'static str {
-    let table = if lang == Lang::Tr { &MONTHS_TR } else { &MONTHS_EN };
+    let table = match lang {
+        Lang::Tr => &MONTHS_TR,
+        Lang::En => &MONTHS_EN,
+        Lang::ZhHans => &MONTHS_ZH_HANS,
+    };
     table.get(usize::from(month).wrapping_sub(1)).copied().unwrap_or("")
 }
 
 /// A weekday's name (0 Monday .. 6 Sunday).
 pub fn day_name(weekday: u8, lang: Lang) -> &'static str {
-    let table = if lang == Lang::Tr { &DAYS_TR } else { &DAYS_EN };
+    let table = match lang {
+        Lang::Tr => &DAYS_TR,
+        Lang::En => &DAYS_EN,
+        Lang::ZhHans => &DAYS_ZH_HANS,
+    };
     table.get(usize::from(weekday)).copied().unwrap_or("")
 }
 
 /// A weekday's two-letter head for the top of a grid column.
 pub fn day_short(weekday: u8, lang: Lang) -> &'static str {
-    let table = if lang == Lang::Tr { &DAYS_SHORT_TR } else { &DAYS_SHORT_EN };
+    let table = match lang {
+        Lang::Tr => &DAYS_SHORT_TR,
+        Lang::En => &DAYS_SHORT_EN,
+        Lang::ZhHans => &DAYS_SHORT_ZH_HANS,
+    };
     table.get(usize::from(weekday)).copied().unwrap_or("")
 }
 
 /// The title over the grid: "Kasım 2026" / "November 2026".
 pub fn month_title(year: i32, month: u8, lang: Lang) -> String {
-    format!("{} {}", month_name(month, lang), year)
+    match lang {
+        Lang::ZhHans => format!("{year}年{month}月"),
+        _ => format!("{} {}", month_name(month, lang), year),
+    }
 }
 
 /// Today's long date, the top of the panel: "12 Kasım 2026 Perşembe" / "Thursday, November 12, 2026".
@@ -202,7 +236,30 @@ pub fn long_date(d: Date, lang: Lang) -> String {
     match lang {
         Lang::Tr => format!("{} {} {} {}", d.day, month_name(d.month, lang), d.year, day_name(d.weekday(), lang)),
         Lang::En => format!("{}, {} {}, {}", day_name(d.weekday(), lang), month_name(d.month, lang), d.day, d.year),
+        Lang::ZhHans => format!("{}年{}月{}日 {}", d.year, d.month, d.day, day_name(d.weekday(), lang)),
     }
+}
+
+/// The small Chinese line and legal rest/work marker for one civil date. The calendar stays offline; the legal schedule is published
+/// data in tyme4rs, so a date outside its covered years correctly has no marker instead of a guessed one. Issue 1189.
+pub fn chinese_day(d: Date) -> ChineseDay {
+    use tyme4rs::tyme::Culture;
+    use tyme4rs::tyme::solar::SolarDay;
+
+    let solar = SolarDay::from_ymd(d.year as isize, usize::from(d.month), usize::from(d.day));
+    let lunar = solar.get_lunar_day();
+    let legal = solar.get_legal_holiday();
+    let workday = legal.as_ref().map(|h| if h.is_work() { ChinaWorkday::Work } else { ChinaWorkday::Rest });
+
+    let lunar_festival = lunar.get_festival().map(|f| f.get_name());
+    let solar_festival = solar.get_festival().map(|f| f.get_name());
+    let term_day = solar.get_term_day();
+    let solar_term = (term_day.get_day_index() == 0).then(|| term_day.get_solar_term().get_name());
+    let special = lunar_festival.or(solar_festival).or(solar_term);
+    let label = special.clone().unwrap_or_else(|| {
+        if lunar.get_day() == 1 { lunar.get_lunar_month().get_name() } else { lunar.get_name() }
+    });
+    ChineseDay { label, special: special.is_some(), workday }
 }
 
 // ------------------------------------------------------------------ the keyboard
@@ -462,7 +519,7 @@ mod tests {
     }
 
     #[test]
-    fn the_names_are_turkish_or_english() {
+    fn the_names_follow_turkish_english_or_simplified_chinese() {
         assert_eq!(month_name(11, Lang::Tr), "Kasım");
         assert_eq!(month_name(11, Lang::En), "November");
         assert_eq!(month_name(1, Lang::Tr), "Ocak");
@@ -476,8 +533,11 @@ mod tests {
         assert_eq!(day_short(0, Lang::Tr), "Pt");
         assert_eq!(day_short(2, Lang::Tr), "Ça");
         assert_eq!(day_short(6, Lang::En), "Su");
+        assert_eq!(month_name(12, Lang::ZhHans), "十二月");
+        assert_eq!(day_name(5, Lang::ZhHans), "星期六");
+        assert_eq!(day_short(6, Lang::ZhHans), "日");
         // every table is complete and no name is empty
-        for lang in [Lang::Tr, Lang::En] {
+        for lang in [Lang::Tr, Lang::En, Lang::ZhHans] {
             for m in 1..=12 {
                 assert!(!month_name(m, lang).is_empty());
             }
@@ -487,9 +547,25 @@ mod tests {
         }
         assert_eq!(month_title(2026, 11, Lang::Tr), "Kasım 2026");
         assert_eq!(month_title(2026, 11, Lang::En), "November 2026");
+        assert_eq!(month_title(2026, 12, Lang::ZhHans), "2026年12月");
         assert_eq!(long_date(d(2026, 11, 12), Lang::Tr), "12 Kasım 2026 Perşembe");
         assert_eq!(long_date(d(2026, 11, 12), Lang::En), "Thursday, November 12, 2026");
+        assert_eq!(long_date(d(2026, 12, 5), Lang::ZhHans), "2026年12月5日 星期六");
         assert_eq!(long_date(d(2024, 2, 29), Lang::En), "Thursday, February 29, 2024");
+    }
+
+    #[test]
+    fn chinese_days_show_festivals_lunar_dates_and_the_published_work_schedule() {
+        let spring = chinese_day(d(2026, 2, 17));
+        assert_eq!((spring.label.as_str(), spring.special, spring.workday), ("春节", true, Some(ChinaWorkday::Rest)));
+
+        let second_day = chinese_day(d(2026, 2, 18));
+        assert_eq!((second_day.label.as_str(), second_day.special, second_day.workday), ("初二", false, Some(ChinaWorkday::Rest)));
+
+        assert_eq!(chinese_day(d(2026, 2, 14)).workday, Some(ChinaWorkday::Work), "an adjusted Saturday is marked 班");
+        assert_eq!(chinese_day(d(2026, 6, 19)).label, "端午节");
+        assert_eq!(chinese_day(d(2026, 9, 25)).label, "中秋节");
+        assert_eq!(chinese_day(d(2030, 1, 1)).workday, None, "a year outside the bundled schedule is not guessed");
     }
 
     #[test]

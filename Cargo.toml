@@ -40,6 +40,7 @@ image = { version = "0.25", default-features = false }
 rayon = "1"
 dirs = "6"
 chrono = "0.4"
+tyme4rs = "=1.5.1"
 natord = "1"
 md-5 = "0.10"
 sha1 = "0.10"

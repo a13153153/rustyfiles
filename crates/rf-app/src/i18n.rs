@@ -287,9 +287,19 @@ fn table(i: u16) -> Option<&'static HashMap<u32, &'static str>> {
             log::warn!("i18n: {} unreadable: {e}", LOCALES[i as usize].0);
             HashMap::new()
         });
-        raw.into_iter()
+        let mut texts: HashMap<_, _> = raw.into_iter()
             .filter_map(|(k, v)| Some((u32::from_str_radix(&k, 16).ok()?, &*Box::leak(v.into_boxed_str()))))
-            .collect()
+            .collect();
+        // The local counter-width field can ship before its translations reach the bundled language packs.
+        let rename_texts: &[(&str, &str)] = match LOCALES[i as usize].0 {
+            "zh-Hans" => &[("Basamak", "位数"), ("Basamak 1 ile 32 arasında olmalı", "位数必须在 1 到 32 之间")],
+            "zh-Hant" => &[("Basamak", "位數"), ("Basamak 1 ile 32 arasında olmalı", "位數必須介於 1 到 32 之間")],
+            _ => &[],
+        };
+        for &(key, text) in rename_texts {
+            texts.entry(key_id(key)).or_insert(text);
+        }
+        texts
     }))
 }
 
@@ -466,6 +476,20 @@ mod tests {
     fn ids_match_the_tools() {
         // python: fnv1a32("Aranacak metin") in scripts → 29b4f21c
         assert_eq!(format!("{:08x}", key_id("Aranacak metin")), "29b4f21c");
+    }
+
+    #[test]
+    fn rename_digits_follow_the_selected_language() {
+        for (lang, label, range) in [
+            ("zh-Hans", "位数", "位数必须在 1 到 32 之间"),
+            ("zh-Hant", "位數", "位數必須介於 1 到 32 之間"),
+            ("en", "Digits", "Digits must be between 1 and 32"),
+        ] {
+            set(Lang::from_code(lang));
+            assert_eq!(t("Basamak"), label);
+            assert_eq!(t("Basamak 1 ile 32 arasında olmalı"), range);
+        }
+        set(Lang::Tr);
     }
 
     #[test]

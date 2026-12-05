@@ -12,7 +12,7 @@
 //! | `hover` | the dock's slots and the icon hit test along it (the grow itself is `magnify`) | all of it |
 //! | `clock` | the right island's two lines for a time and the user's locale patterns | formatting |
 //! | `corners` | the screen's bottom corners as click targets (Start, Show desktop): when they are wanted, where they lie, their windows | the rules |
-//! | `calendar` | the clock panel's month grid (six rows, the user's first day of the week), the Turkish and English names, how the keys move through it | all of it |
+//! | `calendar` | the clock panel's month grid (six rows, the user's first day of the week), Turkish, English and Simplified Chinese names, Chinese date metadata, how the keys move through it | all of it |
 //! | `model` | pinned + running apps merged in the taskbar's order, the places, the click decision | all of it |
 //! | `pins` | the taskbar's pinned apps, read-only (pin folder + `Taskband\Favorites` order); which pins are alive, moved to a newer install, or dead | the order, the fate rules |
 //! | `identity` | a running window's packaged-app id (its process's package), so a Store app's windows match its pin | the id handed to the windows |

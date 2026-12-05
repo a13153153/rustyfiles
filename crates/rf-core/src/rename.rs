@@ -41,8 +41,9 @@ pub enum CaseKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
     FindReplace { find: String, replace: String, case_insensitive: bool, regex: bool },
-    /// `{n}` / `{n:03}` counter, `{name}` stem, `{ext}` (no dot), `{date}` modified, `{created}` created, `{today}` (YYYY-MM-DD).
-    Pattern { pattern: String, start: i64, step: i64 },
+    /// `{n}` counter padded to `digits`, `{n:03}` explicit padding, `{name}` stem, `{ext}` (no dot),
+    /// `{date}` modified, `{created}` created, `{today}` (YYYY-MM-DD).
+    Pattern { pattern: String, start: i64, step: i64, digits: usize },
     Case(CaseKind),
     PrefixSuffix { prefix: String, suffix: String },
 }
@@ -141,14 +142,14 @@ struct Dates {
 }
 
 /// Expands `{n}`, `{n:03}`, `{name}`, `{ext}`, `{date}`, `{created}`, `{today}`; unknown braces are kept literally.
-fn expand_pattern(pattern: &str, n: i64, stem: &str, ext: &str, dates: &Dates) -> String {
+fn expand_pattern(pattern: &str, n: i64, stem: &str, ext: &str, dates: &Dates, digits: usize) -> String {
     expand_template(pattern, |tok| match tok {
         "name" => Some(stem.to_string()),
         "ext" => Some(ext.trim_start_matches('.').to_string()),
         "date" => Some(dates.modified.clone()),
         "created" => Some(dates.created.clone()),
         "today" => Some(dates.today.clone()),
-        "n" => Some(n.to_string()),
+        "n" => Some(format!("{n:0w$}", w = digits.clamp(1, 32))),
         t if t.starts_with("n:") => t[2..].parse::<usize>().ok().map(|w| format!("{n:0w$}", w = w.min(32))),
         _ => None,
     })
@@ -207,7 +208,7 @@ fn transform(item: &RenameItem, idx: usize, spec: &RenameSpec, re: Option<&Resul
                 target.to_string()
             }
         }
-        Mode::Pattern { pattern, start, step } => {
+        Mode::Pattern { pattern, start, step, digits } => {
             let n = start.saturating_add(step.saturating_mul(idx as i64));
             let name_tok = if spec.include_ext { item.name.as_str() } else { stem };
             // (a date is formatted only when the pattern uses it)
@@ -217,7 +218,7 @@ fn transform(item: &RenameItem, idx: usize, spec: &RenameSpec, re: Option<&Resul
                 created: when("{created", item.created_ms),
                 today: when("{today", chrono::Local::now().timestamp_millis()),
             };
-            expand_pattern(pattern, n, name_tok, ext, &dates)
+            expand_pattern(pattern, n, name_tok, ext, &dates, *digits)
         }
         Mode::Case(k) => {
             // The extension (when included) is never cased with locale rules: ".AVI" must
@@ -462,7 +463,10 @@ mod tests {
         v.into_iter().map(|r| r.unwrap()).collect()
     }
     fn pat(p: &str, start: i64, step: i64) -> RenameSpec {
-        RenameSpec::new(Mode::Pattern { pattern: p.into(), start, step })
+        RenameSpec::new(Mode::Pattern { pattern: p.into(), start, step, digits: 1 })
+    }
+    fn pat_digits(p: &str, start: i64, step: i64, digits: usize) -> RenameSpec {
+        RenameSpec::new(Mode::Pattern { pattern: p.into(), start, step, digits })
     }
     fn fr(f: &str, r: &str, ci: bool, regex: bool) -> RenameSpec {
         RenameSpec::new(Mode::FindReplace { find: f.into(), replace: r.into(), case_insensitive: ci, regex })
@@ -479,6 +483,23 @@ mod tests {
         assert_eq!(r, ["10-a.txt", "15-b.txt"]);
         let r = ok(compute(&items(&["x.txt", "y.txt"]), &pat("f{n}", 99, 1)));
         assert_eq!(r, ["f99.txt", "f100.txt"]);
+    }
+
+    #[test]
+    fn counter_uses_the_chosen_number_of_digits() {
+        let r = ok(compute(&items(&["a.jpg", "b.jpg"]), &pat_digits("{name}_{n}", 1, 1, 6)));
+        assert_eq!(r, ["a_000001.jpg", "b_000002.jpg"]);
+
+        let r = ok(compute(&items(&["a.jpg", "b.jpg"]), &pat_digits("{name}_{n}", 10, 5, 6)));
+        assert_eq!(r, ["a_000010.jpg", "b_000015.jpg"]);
+
+        // An explicit width stays an advanced per-token override.
+        let r = ok(compute(&items(&["a.jpg"]), &pat_digits("{n:03}_{n}", 7, 1, 6)));
+        assert_eq!(r, ["007_000007.jpg"]);
+
+        // A width is a minimum: numbers are never truncated when they grow beyond it.
+        let r = ok(compute(&items(&["a.jpg"]), &pat_digits("{n:03}_{n}", 1_000_000, 1, 6)));
+        assert_eq!(r, ["1000000_1000000.jpg"]);
     }
 
     #[test]

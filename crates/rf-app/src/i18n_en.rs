@@ -17,6 +17,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Düzenli ifade (regex, $1 grupları)", "Regular expression (regex, $1 groups)"),
     ("Başlangıç", "Start"),
     ("Adım", "Step"),
+    ("Basamak", "Digits"),
+    ("Basamak 1 ile 32 arasında olmalı", "Digits must be between 1 and 32"),
     ("{n} sayaç ({n:03} sıfırla doldurur) · {name} özgün ad · {ext} uzantı · {date} değiştirme tarihi (YYYY-AA-GG)", "{n} counter ({n:03} zero-pads) · {name} original name · {ext} extension · {date} modified date (YYYY-MM-DD)"),
     ("küçük harf", "lowercase"),
     ("BÜYÜK HARF", "UPPERCASE"),

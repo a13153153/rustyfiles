@@ -24,6 +24,31 @@ pub enum BulkRenameEvent {
     Close,
 }
 
+/// One old name while it is carried to another row. The new-name column is only a preview: the
+/// old name, its metadata and its counter position are moved together when this is dropped.
+#[derive(Clone)]
+struct BulkRenameDrag {
+    ix: usize,
+    title: SharedString,
+}
+
+impl Render for BulkRenameDrag {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::for_window(window);
+        div()
+            .px_3()
+            .py_1p5()
+            .rounded(theme::RADIUS)
+            .bg(p.card_bg)
+            .border_1()
+            .border_color(p.accent)
+            .text_sm()
+            .text_color(p.text)
+            .shadow_md()
+            .child(self.title.clone())
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Find,
@@ -43,6 +68,7 @@ pub struct BulkRename {
     pattern: Entity<InputState>,
     start: Entity<InputState>,
     step: Entity<InputState>,
+    digits: Entity<InputState>,
     prefix: Entity<InputState>,
     suffix: Entity<InputState>,
     case_insensitive: bool,
@@ -50,8 +76,10 @@ pub struct BulkRename {
     include_ext: bool,
     case_kind: CaseKind,
     results: Vec<Result<String, RenameError>>,
+    input_error: Option<String>,
     applying: bool,
     errors: Vec<String>,
+    scroll: UniformListScrollHandle,
     _subs: Vec<Subscription>,
     _task: Option<Task<()>>,
 }
@@ -98,7 +126,16 @@ impl BulkRename {
         cx.spawn(async move |this, cx| {
             let (items, siblings) = meta.await;
             let _ = this.update(cx, |b, cx| {
-                b.items = items;
+                // A user may already have reordered the rows while metadata was being read. Put
+                // every finished item back beside its current old name instead of restoring the
+                // original order and pairing dates with the wrong file.
+                let mut by_name: std::collections::HashMap<String, RenameItem> =
+                    items.into_iter().map(|item| (item.name.clone(), item)).collect();
+                b.items = b
+                    .names
+                    .iter()
+                    .map(|name| by_name.remove(name).unwrap_or_else(|| RenameItem::new(name.clone(), false, 0)))
+                    .collect();
                 b.siblings = siblings;
                 b.recompute(cx);
             });
@@ -110,14 +147,15 @@ impl BulkRename {
         };
         let find = mk(window, cx, t!("Aranacak metin"), "");
         let replace = mk(window, cx, t!("Yerine yazılacak"), "");
-        let pattern = mk(window, cx, t!("Tatil_{n:03}"), "{name}_{n:02}");
+        let pattern = mk(window, cx, t!("Tatil_{n:03}"), "{name}_{n}");
         let start = mk(window, cx, "1", "1");
         let step = mk(window, cx, "1", "1");
+        let digits = mk(window, cx, "2", "2");
         let prefix = mk(window, cx, t!("Önek"), "");
         let suffix = mk(window, cx, t!("Sonek"), "");
 
         let mut subs = Vec::new();
-        for input in [&find, &replace, &pattern, &start, &step, &prefix, &suffix] {
+        for input in [&find, &replace, &pattern, &start, &step, &digits, &prefix, &suffix] {
             subs.push(cx.subscribe_in(input, window, |this, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) {
                     this.recompute(cx);
@@ -137,6 +175,7 @@ impl BulkRename {
             pattern,
             start,
             step,
+            digits,
             prefix,
             suffix,
             case_insensitive: true,
@@ -144,8 +183,10 @@ impl BulkRename {
             include_ext: false,
             case_kind: CaseKind::Lower,
             results: Vec::new(),
+            input_error: None,
             applying: false,
             errors: Vec::new(),
+            scroll: UniformListScrollHandle::new(),
             _subs: subs,
             _task: None,
         };
@@ -153,7 +194,7 @@ impl BulkRename {
         this
     }
 
-    fn spec(&self, cx: &App) -> RenameSpec {
+    fn spec(&self, cx: &App) -> Result<RenameSpec, String> {
         let text = |e: &Entity<InputState>| e.read(cx).value().to_string();
         let num = |e: &Entity<InputState>| text(e).trim().parse::<i64>().unwrap_or(1);
         let mode = match self.tab {
@@ -163,17 +204,42 @@ impl BulkRename {
                 case_insensitive: self.case_insensitive,
                 regex: self.regex,
             },
-            Tab::Pattern => Mode::Pattern { pattern: text(&self.pattern), start: num(&self.start), step: num(&self.step) },
+            Tab::Pattern => {
+                let digits = text(&self.digits)
+                    .trim()
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| (1..=32).contains(n))
+                    .ok_or_else(|| t!("Basamak 1 ile 32 arasında olmalı").to_string())?;
+                Mode::Pattern { pattern: text(&self.pattern), start: num(&self.start), step: num(&self.step), digits }
+            }
             Tab::Case => Mode::Case(self.case_kind),
             Tab::Affix => Mode::PrefixSuffix { prefix: text(&self.prefix), suffix: text(&self.suffix) },
         };
-        RenameSpec { mode, include_ext: self.include_ext, existing: self.siblings.clone() }
+        Ok(RenameSpec { mode, include_ext: self.include_ext, existing: self.siblings.clone() })
     }
 
     fn recompute(&mut self, cx: &mut Context<Self>) {
-        let spec = self.spec(cx);
-        self.results = rename::compute(&self.items, &spec);
+        match self.spec(cx) {
+            Ok(spec) => {
+                self.input_error = None;
+                self.results = rename::compute(&self.items, &spec);
+            }
+            Err(error) => {
+                self.input_error = Some(error);
+                self.results = self.names.iter().cloned().map(Ok).collect();
+            }
+        }
         cx.notify();
+    }
+
+    fn move_row(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        if from == to || from >= self.names.len() || to >= self.names.len() {
+            return;
+        }
+        move_item(&mut self.names, from, to);
+        move_item(&mut self.items, from, to);
+        self.recompute(cx);
     }
 
     fn conflicts(&self) -> usize {
@@ -185,7 +251,7 @@ impl BulkRename {
     }
 
     fn can_apply(&self) -> bool {
-        !self.applying && self.errors.is_empty() && self.conflicts() == 0 && self.changed() > 0
+        self.input_error.is_none() && !self.applying && self.errors.is_empty() && self.conflicts() == 0 && self.changed() > 0
     }
 
     fn apply(&mut self, cx: &mut Context<Self>) {
@@ -215,6 +281,14 @@ impl BulkRename {
         }));
         cx.notify();
     }
+}
+
+fn move_item<T>(items: &mut Vec<T>, from: usize, to: usize) {
+    if from == to || from >= items.len() || to >= items.len() {
+        return;
+    }
+    let item = items.remove(from);
+    items.insert(to.min(items.len()), item);
 }
 
 /// Executes the swap-safe plan; returns one message per failure.
@@ -330,6 +404,7 @@ impl Render for BulkRename {
         let changed = self.changed();
         let can_apply = self.can_apply();
         let has_errors = !self.errors.is_empty();
+        let has_input_error = self.input_error.is_some();
 
         let header = h_flex()
             .px_4()
@@ -397,13 +472,14 @@ impl Render for BulkRename {
                         .gap_3()
                         .child(field(t!("Desen"), &self.pattern, &p))
                         .child(div().w(px(80.)).child(field(t!("Başlangıç"), &self.start, &p)))
-                        .child(div().w(px(80.)).child(field(t!("Adım"), &self.step, &p))),
+                        .child(div().w(px(72.)).child(field(t!("Adım"), &self.step, &p)))
+                        .child(div().w(px(72.)).child(field(t!("Basamak"), &self.digits, &p))),
                 )
                 // the parts a pattern is made of, one click each (issue 435: a number, today's date, the dates of the file)
                 .child({
                     let mut row = h_flex().gap_1().flex_wrap().items_center().child(div().text_xs().text_color(p.text_secondary).mr_1().child(t!("Ekle:")));
                     for (i, (label, token)) in [
-                        (t!("Sıra numarası"), "{n:02}"),
+                        (t!("Sıra numarası"), "{n}"),
                         (t!("Özgün ad"), "{name}"),
                         (t!("Bugünün tarihi"), "{today}"),
                         (t!("Oluşturma tarihi"), "{created}"),
@@ -475,19 +551,26 @@ impl Render for BulkRename {
             .child(div().flex_1().child(t!("Yeni ad")));
 
         let n = self.names.len();
+        let scroll = self.scroll.clone();
         let list = uniform_list(
             "br-rows",
             n,
-            cx.processor(move |this, range: std::ops::Range<usize>, window, _cx| {
+            cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                 let p = Palette::for_window(window);
+                let accent = p.accent;
+                let first_visible = range.start;
+                let last_visible = range.end.saturating_sub(1);
                 range
                     .map(|i| {
                         let old = this.names[i].clone();
+                        let drag = BulkRenameDrag { ix: i, title: old.clone().into() };
                         let (new_text, err, changed) = match &this.results[i] {
                             Ok(nn) => (nn.clone(), None, *nn != old),
                             Err(e) => (String::new(), Some(crate::i18n::td(&e.to_string())), false),
                         };
                         let bad = err.is_some();
+                        let scroll_up = scroll.clone();
+                        let scroll_down = scroll.clone();
                         h_flex()
                             .id(("br-row", i))
                             .w_full()
@@ -498,15 +581,35 @@ impl Render for BulkRename {
                             .rounded(theme::RADIUS_SM)
                             .text_sm()
                             .when(bad, |d| d.bg(p.danger.opacity(0.10)))
+                            .drag_over::<BulkRenameDrag>(move |s, d: &BulkRenameDrag, _, _| {
+                                if d.ix < i {
+                                    s.border_b_2().border_color(accent)
+                                } else if d.ix > i {
+                                    s.border_t_2().border_color(accent)
+                                } else {
+                                    s
+                                }
+                            })
+                            .on_drag_move::<BulkRenameDrag>(move |_: &DragMoveEvent<BulkRenameDrag>, _, _| {
+                                if i == first_visible && i > 0 {
+                                    scroll_up.scroll_to_item(i - 1, ScrollStrategy::Nearest);
+                                } else if i == last_visible && i + 1 < n {
+                                    scroll_down.scroll_to_item(i + 1, ScrollStrategy::Nearest);
+                                }
+                            })
+                            .on_drop(cx.listener(move |this, d: &BulkRenameDrag, _, cx| this.move_row(d.ix, i, cx)))
                             .child(
-                                div()
+                                h_flex()
+                                    .id(("br-old-drag", i))
                                     .flex_1()
                                     .min_w_0()
+                                    .gap_1()
                                     .overflow_hidden()
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
                                     .text_color(p.text_secondary)
-                                    .child(old),
+                                    .cursor_pointer()
+                                    .on_drag(drag, |d: &BulkRenameDrag, _, _, cx| cx.new(|_| d.clone()))
+                                    .child(Icon::new(L::MoveVertical).size(px(13.)).flex_shrink_0().text_color(p.text_tertiary))
+                                    .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(old)),
                             )
                             .child(Icon::new(L::ArrowRight).size(px(14.)).text_color(p.text_tertiary))
                             .child(match err {
@@ -536,9 +639,12 @@ impl Render for BulkRename {
             }),
         )
         .flex_1()
-        .p_1p5();
+        .p_1p5()
+        .track_scroll(&self.scroll);
 
-        let status = if has_errors {
+        let status = if let Some(error) = &self.input_error {
+            error.clone()
+        } else if has_errors {
             format!("{} {}", crate::i18n::items(self.errors.len()), t!("yeniden adlandırılamadı"))
         } else if self.applying {
             t!("Uygulanıyor…").to_string()
@@ -559,7 +665,7 @@ impl Render for BulkRename {
                 div()
                     .flex_1()
                     .text_sm()
-                    .text_color(if conflicts > 0 || has_errors { p.danger } else { p.text_secondary })
+                    .text_color(if conflicts > 0 || has_errors || has_input_error { p.danger } else { p.text_secondary })
                     .child(status),
             )
             .child(
@@ -597,5 +703,22 @@ impl Render for BulkRename {
             .child(list)
             .children(errors_box)
             .child(footer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::move_item;
+
+    #[test]
+    fn a_drag_moves_the_old_name_and_its_metadata_to_the_same_slot() {
+        let mut names = vec!["e_1.png", "e_2.png", "e_3.png", "e_4.png"];
+        let mut metadata = vec![1, 2, 3, 4];
+
+        move_item(&mut names, 3, 1);
+        move_item(&mut metadata, 3, 1);
+
+        assert_eq!(names, ["e_1.png", "e_4.png", "e_2.png", "e_3.png"]);
+        assert_eq!(metadata, [1, 4, 2, 3]);
     }
 }

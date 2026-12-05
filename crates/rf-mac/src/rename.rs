@@ -56,7 +56,7 @@ pub fn rename_preview(items: Vec<RenameInput>, mode: RenameMode, include_ext: bo
     let items: Vec<RenameItem> = items.into_iter().map(|i| RenameItem::new(i.name, i.is_dir, i.modified_ms)).collect();
     let mode = match mode {
         RenameMode::FindReplace { find, replace, case_insensitive, regex } => Mode::FindReplace { find, replace, case_insensitive, regex },
-        RenameMode::Pattern { pattern, start, step } => Mode::Pattern { pattern, start, step },
+        RenameMode::Pattern { pattern, start, step } => Mode::Pattern { pattern, start, step, digits: 1 },
         RenameMode::Case { kind } => Mode::Case(match kind {
             0 => CaseKind::Lower,
             1 => CaseKind::Upper,

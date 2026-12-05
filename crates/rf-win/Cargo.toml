@@ -33,6 +33,7 @@ notify.workspace = true
 windows-registry = "0.6"
 rayon.workspace = true
 chrono.workspace = true
+tyme4rs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 md-5.workspace = true

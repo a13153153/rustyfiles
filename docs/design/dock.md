@@ -1011,7 +1011,7 @@ setting switched on while the dock runs needs no special case.
 
 ### The clock's panel (a click on the clock)
 
-* Top: today's long date ("12 Kasım 2026 Perşembe" / "Thursday, November 12, 2026"). Then the month's name with the buttons to the
+* Top: today's long date ("12 Kasım 2026 Perşembe" / "Thursday, November 12, 2026" / "2026年11月12日 星期四"). Then the month's name with the buttons to the
   month before and after (a click on the name goes back to today), the month grid, the time WITH SECONDS in the user's own time
   pattern, and "Tarih ve saat ayarları" (opens `ms-settings:dateandtime`).
 * The grid is always six rows of seven (the panel does not change its height from month to month). The week starts on the user's own
@@ -1020,12 +1020,17 @@ setting switched on while the dock runs needs no special case.
   its month. The years are 1900 to 2100; the month buttons stop at the ends.
 * Keys: the arrows move the chosen day (left and right a day, up and down a week: the day above or below in the grid), Page Up and Page
   Down a month, Home goes to today, Escape closes, Tab visits the month buttons, the name and the link.
-* NAMES come from the app's own Turkish and English tables, chosen by the app's language and not by the Windows region (the rest of the
-  panel speaks the app's language; a mix would read badly). Any other language of the app gets the English table.
+* NAMES come from the app's own Turkish, English and Simplified Chinese tables, chosen by the app's language and not by the Windows
+  region (the rest of the panel speaks the app's language; a mix would read badly). Any other language of the app gets the English table.
+* In Simplified Chinese, each day has a second line. Its priority is lunar festival, solar festival, solar term, then the ordinary lunar
+  month/day. Mainland China's published schedule adds a red `休` or amber `班`; weekends are not guessed as
+  legal holidays. These 42 entries are calculated offline and cached until the visible month changes, so the seconds ticker does not redo
+  the calendar conversion. The bundled schedule's covered years determine when `休`/`班` is available (issue 1189).
 * NOT in this version: an agenda (there is no source of events that works without an account), other time zones, alarms.
 * The seconds tick only while the panel is open: one task that wakes at each second, ended when the window is hidden.
 * Pure and tested (`rf_win::dock::calendar`, `cal_view.rs`): leap years (1900 no, 2000 yes, 2100 no), the weekday of every day of 1900 to
-  2100, month grids for all seven first days of the week, adding days and months with the ends held, the names, the keys.
+  2100, month grids for all seven first days of the week, adding days and months with the ends held, the names, Chinese date labels and
+  legal rest/work markers, the keys.
 
 ### The bell's panel (a click on the bell)
 
