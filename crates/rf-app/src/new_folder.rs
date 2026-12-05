@@ -99,23 +99,23 @@ fn parse_paths(base: &Path, text: &str, several: bool) -> Result<Parsed, String>
 }
 
 fn parse_one(base: &Path, typed: &str) -> Result<PathBuf, String> {
-        let path = Path::new(typed);
-        let mut components = path.components();
-        let has_prefix = matches!(components.next(), Some(Component::Prefix(_)));
-        if !path.is_absolute() && (path.has_root() || has_prefix) {
-            return Err(crate::t!("Geçersiz klasör adı").to_string());
-        }
-        for component in path.components() {
-            if let Component::Normal(name) = component {
-                let name = name.to_string_lossy();
-                if let Err(e) = rf_core::rename::validate(&name) {
-                    return Err(crate::i18n::td(&e.to_string()));
-                }
+    let path = Path::new(typed);
+    let mut components = path.components();
+    let has_prefix = matches!(components.next(), Some(Component::Prefix(_)));
+    if !path.is_absolute() && (path.has_root() || has_prefix) {
+        return Err(crate::t!("Geçersiz klasör adı").to_string());
+    }
+    for component in path.components() {
+        if let Component::Normal(name) = component {
+            let name = name.to_string_lossy();
+            if let Err(e) = rf_core::rename::validate(&name) {
+                return Err(crate::i18n::td(&e.to_string()));
             }
         }
-        let path = rf_core::addrcmd::normalize_lexical(path);
-        let target = if path.is_absolute() { path } else { rf_core::addrcmd::normalize_lexical(&base.join(path)) };
-        Ok(rf_core::history::clean_path(&target))
+    }
+    let path = rf_core::addrcmd::normalize_lexical(path);
+    let target = if path.is_absolute() { path } else { rf_core::addrcmd::normalize_lexical(&base.join(path)) };
+    Ok(rf_core::history::clean_path(&target))
 }
 
 fn create_all(parsed: Parsed) -> Batch {
