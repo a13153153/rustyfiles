@@ -186,22 +186,24 @@ fn bind_user(cx: &mut App) {
     cx.bind_keys(bindings);
 }
 
-/// A shortcut of the user's own, bound everywhere. One whose keys type a character ([`types_text`]) is left out while a text box
-/// has the keyboard (the rename box, the address bar, a dialog's field), so the character is typed there.
+/// A shortcut of the user's own. Keys that type or erase text belong to the focused text box (issues 1031 and 171).
 ///
 /// WHY (issue 1031: "I set F as the shortcut for New folder; typing F in the new folder's name creates another one"). A binding is
 /// matched before the text box is asked, and the box has no binding of its own for a letter, so the shortcut took every F typed.
 pub(crate) fn user_binding(keys: &str, action: Box<dyn Action>, cx: &App) -> Result<KeyBinding, InvalidKeystrokeError> {
     // ("Input" is the component library's context for every text box; a rule with `!` is false when it is anywhere on the focus path)
-    let outside_text = if types_text(keys) { KeyBindingContextPredicate::parse("!Input").ok().map(std::rc::Rc::new) } else { None };
+    let outside_text = if edits_text(keys) { KeyBindingContextPredicate::parse("!Input").ok().map(std::rc::Rc::new) } else { None };
     KeyBinding::load(keys, action, outside_text, false, None, cx)
 }
 
-/// Whether pressing these keys types a character into a text box: a single key that is a letter, a digit, a sign or the space bar,
-/// with no Ctrl, Alt or Windows key held (Shift only makes another character). Pure.
-pub(crate) fn types_text(keys: &str) -> bool {
+/// A printable keystroke or plain Backspace. At the start of a field the input passes Backspace on,
+/// but a navigation shortcut must still wait until focus returns to the file list.
+fn edits_text(keys: &str) -> bool {
     let mut strokes = keys.split_whitespace();
     let (Some(stroke), None) = (strokes.next(), strokes.next()) else { return false };
+    if stroke.eq_ignore_ascii_case("backspace") {
+        return true;
+    }
     // ("ctrl--" and "-" end with the minus key itself)
     let (mods, key) = if stroke == "-" {
         ("", "-")
@@ -409,7 +411,7 @@ fn bind_layout_shifted(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     // (not `super::*`: gpui's `test` macro would take the place of `#[test]`)
-    use super::{DuplicateItems, FOLDER_CTX, NewTab, ZoomIn, short_name, types_text, without_customized};
+    use super::{DuplicateItems, FOLDER_CTX, NewTab, ZoomIn, edits_text, short_name, without_customized};
     use gpui_kit::KeyBinding;
 
     #[test]
@@ -431,13 +433,13 @@ mod tests {
     }
 
     #[test]
-    fn a_shortcut_that_types_a_character_is_known_from_one_that_does_not() {
+    fn a_custom_shortcut_leaves_typing_and_backspace_to_the_focused_input() {
         // (issue 1031: F as the shortcut for a new folder)
-        for keys in ["f", "F", "shift-f", "1", "-", "shift--", "/", "space", "shift-space", "ğ"] {
-            assert!(types_text(keys), "{keys}");
+        for keys in ["backspace", "Backspace", "f", "F", "shift-f", "1", "-", "shift--", "/", "space", "shift-space", "ğ"] {
+            assert!(edits_text(keys), "{keys}");
         }
-        for keys in ["ctrl-f", "alt-f", "ctrl-shift-n", "win-e", "ctrl--", "f2", "f12", "delete", "enter", "shift-f10", "ctrl-k ctrl-f", "g g", ""] {
-            assert!(!types_text(keys), "{keys}");
+        for keys in ["alt-backspace", "ctrl-backspace", "ctrl-f", "alt-f", "ctrl-shift-n", "win-e", "ctrl--", "f2", "f12", "delete", "enter", "shift-f10", "ctrl-k ctrl-f", "g g", ""] {
+            assert!(!edits_text(keys), "{keys}");
         }
     }
 }
