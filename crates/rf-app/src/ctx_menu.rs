@@ -141,7 +141,7 @@ impl FolderView {
         };
         if shift || cx.global::<crate::settings::Settings>().menu.always_classic {
             // power users: the full classic Explorer menu (extended verbs); or always, by the setting
-            self.show_native_menu(background, cx);
+            self.show_native_menu(background, window, cx);
             return;
         }
         let items = if background { Vec::new() } else { self.selection_paths() };
@@ -766,6 +766,7 @@ impl FolderView {
         if cx.global::<crate::settings::Settings>().menu.select {
             v.push(Item::sub(t!("Seç"), icon(L::SquareCheck), select_items(me, !self.selected.is_empty(), cx)));
         }
+        v.push(own_new_folder(me));
         v.push(Item::Separator);
         // what Ctrl+Z and Ctrl+Y would do, when there is something (issue 55: Explorer's "Undo Delete")
         let (undo, redo) = crate::undo::next_labels();
@@ -775,7 +776,7 @@ impl FolderView {
         if redo.is_some() {
             v.push(Item::action(redo_text(redo), icon(L::Redo2), |_, cx| crate::undo::redo(cx)).hint(crate::keymap_editor::menu_keys("Ctrl+Y", cx)));
         }
-        let fallback = Rc::new(own_new_items(me));
+        let fallback = Rc::new(own_new_submenu_items(me));
         v.push(Item::Sub { hint: None, mnemonic: None, label: t!("Yeni").into(), icon: icon(L::CirclePlus), items: Sub::Pending { key: "new", fallback: Some(fallback) }, click: None });
         // (the archive's top level is the archive FILE, which exists: only a real folder is not inside one, issue 447)
         let in_archive = crate::archive_view::split(dir).is_some() && !dir.is_dir();
@@ -1014,7 +1015,9 @@ impl FolderView {
                     let _ = cx.update(|cx| {
                         if let (_, _, Pending::Ready(items)) = split_shell_items(&me, session, shell, true, &[], cx) {
                             if let Some(m) = weak.upgrade() {
-                                m.update(cx, |m, cx| m.set_root((*items).clone(), cx));
+                                let mut all = vec![own_new_folder_in_new_menu(&me)];
+                                all.extend((*items).clone());
+                                m.update(cx, |m, cx| m.set_root(all, cx));
                             }
                         }
                     });
@@ -1151,12 +1154,21 @@ impl FolderView {
 }
 
 fn own_new_items(me: &Me) -> Vec<Item> {
-    vec![own_new_folder(me), own_new_text(me)]
+    vec![own_new_folder_in_new_menu(me), own_new_text(me)]
 }
 
 fn own_new_folder(me: &Me) -> Item {
-    Item::action(t!("Klasör"), MenuIcon::Tinted(L::Folder, crate::theme::kind_color(crate::icons::Category::Folder, true)), act(me, |v, _, cx| v.create_new(true, cx)))
+    Item::action(t!("Yeni klasör"), MenuIcon::Tinted(L::Folder, crate::theme::kind_color(crate::icons::Category::Folder, true)), act(me, |v, w, cx| v.create_new_folder(w, cx)))
         .hint("Ctrl+Shift+N")
+}
+
+fn own_new_folder_in_new_menu(me: &Me) -> Item {
+    Item::action(t!("Klasör"), MenuIcon::Tinted(L::Folder, crate::theme::kind_color(crate::icons::Category::Folder, true)), act(me, |v, w, cx| v.create_new_folder(w, cx)))
+        .hint("Ctrl+Shift+N")
+}
+
+fn own_new_submenu_items(me: &Me) -> Vec<Item> {
+    vec![own_new_text(me)]
 }
 
 fn own_new_text(me: &Me) -> Item {
@@ -1999,18 +2011,20 @@ fn split_shell_items(me: &Me, session: u64, shell: Vec<ShellItem>, background: b
     };
     let new = match new.filter(|_| background) {
         Some(v) => {
-            // ours for Folder and Text (inline rename), the shell for every other template; Folder and Shortcut first, then the
-            // kinds of file by name (`new_menu_order`)
+            // New folder is a first-level row. The shell supplies Shortcut and every other template;
+            // ours supplies Text document among the kinds of file (`new_menu_order`).
             let mut rest: Vec<ShellItem> = v
                 .into_iter()
                 .filter(|c| !c.separator && !c.verb.eq_ignore_ascii_case("NewFolder") && !c.verb.eq_ignore_ascii_case(".txt"))
                 .collect();
             let link = rest.iter().position(|c| c.verb.eq_ignore_ascii_case("NewLink")).map(|i| rest.remove(i));
-            let mut items = vec![own_new_folder(me)];
+            let mut items = Vec::new();
             if let Some(link) = link {
                 items.extend(to_items(me, session, std::slice::from_ref(&link), cx));
             }
-            items.push(Item::Separator);
+            if !items.is_empty() {
+                items.push(Item::Separator);
+            }
             let labels: Vec<&str> = rest.iter().map(|c| c.label.as_str()).collect();
             let order = new_menu_order(&labels, t!("Metin belgesi"));
             let mut shell: Vec<Option<Item>> = to_items(me, session, &rest, cx).into_iter().map(Some).collect();

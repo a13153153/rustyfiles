@@ -6687,6 +6687,7 @@ dependencies = [
  "ttf-parser",
  "unicode-bidi",
  "unicode-segmentation",
+ "unicode-width",
  "ureq",
  "velopack",
  "windows 0.62.2",
@@ -6845,6 +6846,7 @@ dependencies = [
  "windows 0.62.2",
  "windows-collections 0.3.2",
  "windows-core 0.62.2",
+ "windows-numerics 0.3.1",
  "windows-registry 0.6.1",
  "zip 9.3.0",
 ]

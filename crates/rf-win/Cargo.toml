@@ -25,7 +25,8 @@ log.workspace = true
 parking_lot.workspace = true
 smallvec.workspace = true
 crossbeam-channel.workspace = true
-windows.workspace = true
+windows = { workspace = true, features = ["System", "UI_Composition_Desktop", "Win32_System_WinRT_Composition"] }
+windows-numerics = "0.3"
 windows-core.workspace = true
 windows-collections.workspace = true
 notify.workspace = true

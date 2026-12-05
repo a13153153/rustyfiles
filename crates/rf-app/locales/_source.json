@@ -15239,6 +15239,12 @@
   "en": "This window is the session “{name}”: Save updates it with this window's tabs. Type another name to save a new session."
  },
  {
+  "id": "1057e3ae",
+  "key": "Birden çok klasör oluştur (satır başına bir yol)",
+  "tr": "Birden çok klasör oluştur (satır başına bir yol)",
+  "en": "Create multiple folders (one path per line)"
+ },
+ {
   "id": "afdf3b24",
   "key": "Tırnak içinde kopyala (Ctrl+Alt+C)",
   "tr": "Tırnak içinde kopyala (Ctrl+Alt+C)",

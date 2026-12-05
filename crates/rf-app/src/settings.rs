@@ -1230,6 +1230,8 @@ pub struct Settings {
     pub dock_autohide_windows: bool,
     /// The dock's islands on a solid fill instead of the glass (off; issue 113).
     pub dock_opaque: bool,
+    /// Use the Windows compositor's blur for the three islands, without capturing the desktop (read at Dock startup).
+    pub dock_system_blur: bool,
     /// The glass's tone follows what is behind it (on): light glass with dark text over a bright page. Off: the theme alone decides,
     /// glass or not (issue 388: "the dark theme randomly resets to light" over a bright window).
     pub dock_adaptive_tone: bool,
@@ -1631,6 +1633,7 @@ impl Default for Settings {
             dock_autohide: false,
             dock_autohide_windows: false,
             dock_opaque: false,
+            dock_system_blur: false,
             dock_adaptive_tone: true,
             dock_performance: false,
             dock_show_desktop: false,

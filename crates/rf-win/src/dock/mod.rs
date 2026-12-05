@@ -119,6 +119,7 @@ pub mod size;
 pub mod spring;
 pub mod size_live;
 pub mod system;
+pub mod system_blur;
 pub mod taskmgr;
 pub mod thin;
 pub mod toastpos;

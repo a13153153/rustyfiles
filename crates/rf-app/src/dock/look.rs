@@ -136,6 +136,15 @@ pub fn dock_size(cx: &App) -> f32 {
 }
 
 static PLAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SYSTEM_BLUR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+pub fn init_system_blur(requested: bool) {
+    let _ = SYSTEM_BLUR.set(requested && crate::settings::glass_available());
+}
+
+pub fn system_blur() -> bool {
+    SYSTEM_BLUR.get().copied().unwrap_or(false)
+}
 
 /// Settings > Dock > "Solid background" (issue 113): the islands paint an opaque fill and have no glass.
 pub fn plain() -> bool {
@@ -152,7 +161,18 @@ pub fn fallback_fill(dark: bool) -> Tint {
     // (when glass is turned off via `RUSTYFILES_NO_BACKDROP` or the "solid background" switch this fill is the island's look for good,
     // so make it opaque)
     let plain = !crate::settings::glass_available() || plain();
-    if dark { Tint::new(0x1C1C1E, if plain { 1.0 } else { 0.72 }) } else { Tint::new(0xF5F5F7, if plain { 1.0 } else { 0.78 }) }
+    island_fill(dark, plain, system_blur())
+}
+
+fn island_fill(dark: bool, plain: bool, system_blur: bool) -> Tint {
+    let alpha = match (plain, system_blur, dark) {
+        (true, _, _) => 1.0,
+        (false, true, true) => 0.36,
+        (false, true, false) => 0.42,
+        (false, false, true) => 0.72,
+        (false, false, false) => 0.78,
+    };
+    Tint::new(if dark { 0x1C1C1E } else { 0xF5F5F7 }, alpha)
 }
 
 pub fn text(dark: bool) -> Tint {
@@ -229,6 +249,16 @@ mod tests {
     fn the_fallback_fill_is_the_one_the_design_names() {
         assert_eq!(fallback_fill(true), Tint::new(0x1C1C1E, 0.72));
         assert_eq!(fallback_fill(false), Tint::new(0xF5F5F7, 0.78));
+    }
+
+    #[test]
+    fn system_blur_leaves_the_backdrop_visible_and_respects_solid_mode() {
+        for dark in [true, false] {
+            let blur = island_fill(dark, false, true);
+            assert!(blur.alpha > 0.0 && blur.alpha < 0.5);
+            assert_eq!(island_fill(dark, true, true).alpha, 1.0);
+            assert_eq!(blur.rgb, island_fill(dark, false, false).rgb);
+        }
     }
 
     #[test]
