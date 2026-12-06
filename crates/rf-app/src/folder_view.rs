@@ -848,6 +848,8 @@ pub struct FolderView {
     pub load_ms: Option<u128>,
     cancel: Arc<AtomicBool>,
     generation: u64,
+    /// Restored independently: its first directory listing waits until the pane is visible.
+    deferred_load: bool,
     /// Bumped on every navigation; a late watcher for an old folder is discarded.
     watch_gen: u64,
     load_started: Instant,
@@ -1041,6 +1043,16 @@ impl Focusable for FolderView {
 
 impl FolderView {
     pub fn new(location: Location, places: Entity<Places>, images: Entity<ImageCache>, cx: &mut Context<Self>) -> Self {
+        Self::new_inner(location, places, images, true, cx)
+    }
+
+    /// Makes a restored pane without starting its initial directory work. The owner calls
+    /// [`Self::ensure_loaded`] once the pane is visible.
+    pub fn new_deferred(location: Location, places: Entity<Places>, images: Entity<ImageCache>, cx: &mut Context<Self>) -> Self {
+        Self::new_inner(location, places, images, false, cx)
+    }
+
+    fn new_inner(location: Location, places: Entity<Places>, images: Entity<ImageCache>, load: bool, cx: &mut Context<Self>) -> Self {
         cx.observe(&places, |_, _, cx| cx.notify()).detach();
         cx.observe(&images, |_, _, cx| cx.notify()).detach();
         // a tag given or taken: the groups by tag follow
@@ -1171,6 +1183,7 @@ impl FolderView {
             load_ms: None,
             cancel: Arc::new(AtomicBool::new(false)),
             generation: 0,
+            deferred_load: !load,
             watch_gen: 0,
             load_started: Instant::now(),
             _load_task: None,
@@ -1262,8 +1275,17 @@ impl FolderView {
             git_soon: None,
             _slow_task: None,
         };
-        this.load(cx);
+        if load {
+            this.load(cx);
+        }
         this
+    }
+
+    /// Starts a deferred initial listing once. Later calls leave the current listing alone.
+    pub fn ensure_loaded(&mut self, cx: &mut Context<Self>) {
+        if self.deferred_load {
+            self.load(cx);
+        }
     }
 
     /// "Bağlantıdan indir…": asks for a link (one on the clipboard is filled in) and downloads it into this folder with HyperDownload.
@@ -1933,12 +1955,18 @@ impl FolderView {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
+        self.deferred_load = false;
         // (another listing: a click made before it is not the first click of a double click in it)
         self.load_serial += 1;
         // every folder landed on (navigating, Back/Forward, a refresh) is remembered for the palette's folder search
         crate::folder_history::record(self.location());
         self.apply_folder_layout(cx);
-        self.images.update(cx, |c, _| c.cancel_pending());
+        // The cache and its worker queue are shared by both panes. When their tabs are
+        // independent, this view cannot discard thumbnail requests the other pane made.
+        // Do not use `self.dual` here: `FolderView::new` loads before the workspace sets it.
+        if !cx.global::<crate::settings::Settings>().independent_pane_tabs {
+            self.images.update(cx, |c, _| c.cancel_pending());
+        }
         self.git = None;
         self.git_commits = None;
         self.refresh_git(cx);

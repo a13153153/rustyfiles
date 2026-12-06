@@ -24,6 +24,8 @@ pub(crate) mod sidebar_tree;
 // the preview pane under the file list (setting `preview_position` = bottom)
 #[path = "preview_dock.rs"]
 mod preview_dock;
+#[path = "pane_tabs.rs"]
+mod pane_tabs;
 // commands typed into the address field (setting `address_commands`): what the Enter handler does with text that is not a place
 #[path = "address_cmd.rs"]
 mod address_cmd;
@@ -121,6 +123,8 @@ impl Tab {
 
 pub struct Workspace {
     tabs: Vec<Tab>,
+    other_strip: Option<pane_tabs::OtherStrip>,
+    pane_scroll: [ScrollHandle; 2],
     /// Compact overlay (small, always-on-top window): the placement to restore on exit.
     compact: Option<CompactRestore>,
     active: usize,
@@ -250,6 +254,7 @@ pub struct Workspace {
     /// `addons::CHANGES` when `hd_installed` was looked at.
     hd_seen: u64,
     last_session: Vec<String>,
+    last_other_strip: Option<(usize, crate::settings::SavedPaneTabs)>,
     _bulk_sub: Option<Subscription>,
     _palette_sub: Option<Subscription>,
     _subs: Vec<Subscription>,
@@ -387,12 +392,12 @@ pub fn show_settings(cx: &mut App) -> bool {
         let tab = {
             let w = ws.read(cx);
             // (an Open/Save picker is another app's dialog, as in `route_ipc_shown`)
-            if w.picker.is_some() { None } else { w.tabs.iter().position(|t| matches!(t.view().read(cx).location(), Location::Settings)) }
+            if w.picker.is_some() { None } else { w.all_tabs().position(|t| matches!(t.view().read(cx).location(), Location::Settings)) }
         };
         let Some(tab) = tab else { continue };
         let shown = handle
             .update(cx, |_, window, cx| {
-                ws.update(cx, |w, cx| w.activate(tab, window, cx));
+                ws.update(cx, |w, cx| w.activate_window_tab(tab, window, cx));
                 window.activate_window();
             })
             .is_ok();
@@ -429,7 +434,7 @@ pub(crate) fn reload_bins(cx: &mut App) {
     let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
     for (_, ws) in list {
         let Some(ws) = ws.upgrade() else { continue };
-        let views: Vec<Entity<FolderView>> = ws.read(cx).tabs.iter().flat_map(|t| std::iter::once(t.left.clone()).chain(t.right.clone())).collect();
+        let views: Vec<Entity<FolderView>> = ws.read(cx).all_tabs().flat_map(|t| std::iter::once(t.left.clone()).chain(t.right.clone())).collect();
         for v in views {
             v.update(cx, |v, cx| v.reload_bin(cx));
         }
@@ -450,7 +455,7 @@ pub(crate) fn reread_touched(touched: &rf_core::touched::Touched, cx: &mut App) 
         let Some(ws) = ws.upgrade() else { continue };
         let (views, tree) = {
             let w = ws.read(cx);
-            let views: Vec<Entity<FolderView>> = w.tabs.iter().flat_map(|t| std::iter::once(t.left.clone()).chain(t.right.clone())).collect();
+            let views: Vec<Entity<FolderView>> = w.all_tabs().flat_map(|t| std::iter::once(t.left.clone()).chain(t.right.clone())).collect();
             (views, w.side_tree.view())
         };
         for v in views {
@@ -469,7 +474,7 @@ pub(crate) fn reread_archive(archive: &Path, cx: &mut App) {
     let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
     for (_, ws) in list {
         let Some(ws) = ws.upgrade() else { continue };
-        let views: Vec<Entity<FolderView>> = ws.read(cx).tabs.iter().flat_map(|t| std::iter::once(t.left.clone()).chain(t.right.clone())).collect();
+        let views: Vec<Entity<FolderView>> = ws.read(cx).all_tabs().flat_map(|t| std::iter::once(t.left.clone()).chain(t.right.clone())).collect();
         for v in views {
             v.update(cx, |v, cx| v.reread_archive(archive, cx));
         }
@@ -500,7 +505,7 @@ pub(crate) fn open_folders(cx: &App) -> Vec<PathBuf> {
         if ws.picker.is_some() {
             continue;
         }
-        for t in &ws.tabs {
+        for t in ws.all_tabs() {
             for v in std::iter::once(&t.left).chain(t.right.as_ref()) {
                 if let Some(p) = v.read(cx).location().path() {
                     let p = p.to_path_buf();
@@ -1127,6 +1132,8 @@ impl Workspace {
 
         let mut this = Self {
             tabs: Vec::new(),
+            other_strip: None,
+            pane_scroll: Default::default(),
             active: 0,
             closed: Vec::new(),
             places,
@@ -1206,6 +1213,7 @@ impl Workspace {
             hd_installed: crate::addons::installed(crate::hyperdownload::ID).is_some(),
             hd_seen: crate::addons::CHANGES.load(std::sync::atomic::Ordering::Relaxed),
             last_session: Vec::new(),
+            last_other_strip: None,
             _bulk_sub: None,
             _palette_sub: None,
             _subs: { let mut s = subs; s.push(shelf_sub); s },
@@ -1219,28 +1227,10 @@ impl Workspace {
             None if PENDING_NAMED.lock().unwrap().is_some() => {
                 let named = PENDING_NAMED.lock().unwrap().take().unwrap_or_default();
                 this.session_name = Some(named.name.clone());
-                for t in &named.tabs {
-                    this.open_tab(session_place(t), window, cx);
-                }
-                if this.tabs.is_empty() {
-                    this.open_tab(Location::Home, window, cx);
-                }
-                for (ix, loc, active) in panes_to_restore(&named.panes, this.tabs.len()) {
-                    this.open_second_pane(ix, loc, active, window, cx);
-                }
-                let a = named.active.min(this.tabs.len() - 1);
-                this.activate(a, window, cx);
+                this.restore_strips(&named.tabs, named.active, &named.panes, named.other_tabs.as_ref(), window, cx);
             }
             None if prefs.startup == crate::settings::StartupPref::Continue && !prefs.session_tabs.is_empty() => {
-                for t in &prefs.session_tabs {
-                    this.open_tab(session_place(t), window, cx);
-                }
-                // the tabs that were split in two get their second pane back, at its own folder and with the focus where it was
-                for (ix, loc, active) in panes_to_restore(&prefs.session_panes, this.tabs.len()) {
-                    this.open_second_pane(ix, loc, active, window, cx);
-                }
-                let a = prefs.session_active.min(this.tabs.len() - 1);
-                this.activate(a, window, cx);
+                this.restore_strips(&prefs.session_tabs, prefs.session_active, &prefs.session_panes, prefs.session_other_tabs.as_ref(), window, cx);
             }
             None if prefs.startup == crate::settings::StartupPref::Pages && !prefs.startup_pages.is_empty() => {
                 for t in &prefs.startup_pages {
@@ -1274,7 +1264,7 @@ impl Workspace {
 
     pub(crate) fn set_picker(&mut self, session: std::rc::Rc<crate::picker::PickSession>, window: &mut Window, cx: &mut Context<Self>) {
         let (patterns, folders_only) = (session.patterns(), session.folders_only());
-        for t in &self.tabs {
+        for t in self.all_tabs() {
             for v in std::iter::once(&t.left).chain(t.right.as_ref()) {
                 v.update(cx, |v, cx| v.set_picking(patterns.clone(), folders_only, cx));
             }
@@ -1321,9 +1311,13 @@ impl Workspace {
 
     /// Each tab's panes, the active one first, the other of a dual pane second (the state API, issue 690).
     pub(crate) fn tab_panes(&self) -> Vec<(Entity<FolderView>, Option<Entity<FolderView>>)> {
-        self.tabs
-            .iter()
+        let partner = self.other_pane(self.active_tab());
+        self.all_tabs()
+            .filter(|t| !self.independent() || partner.as_ref() != Some(&t.left))
             .map(|t| {
+                if self.independent() && t.view() == self.active_tab() {
+                    return (t.view().clone(), partner.clone());
+                }
                 let other = match (&t.right, t.right_active) {
                     (Some(_), true) => Some(t.left.clone()),
                     (Some(r), false) => Some(r.clone()),
@@ -1360,7 +1354,7 @@ impl Workspace {
                 pk.name.update(cx, |st, cx| st.set_value(name, window, cx));
             }
         }
-        for t in &self.tabs {
+        for t in self.all_tabs() {
             for v in std::iter::once(&t.left).chain(t.right.as_ref()) {
                 v.update(cx, |v, cx| v.set_picking(patterns.clone(), pk.folders_only(), cx));
             }
@@ -1377,10 +1371,12 @@ impl Workspace {
             cx.default_global::<MainPlacements>().0.insert(window.window_handle().window_id(), placement.clone());
         }
         let (tabs, panes) = self.session_now(cx);
-        let active = self.active;
+        let active = self.strip(false).1;
+        let other_tabs = self.saved_other_strip(cx);
         cx.update_global::<crate::settings::Settings, _>(|s, _| {
             s.session_tabs = tabs;
             s.session_panes = panes;
+            s.session_other_tabs = other_tabs;
             s.session_active = active;
             if let Some(placement) = placement {
                 placement.apply(s);
@@ -1393,20 +1389,8 @@ impl Workspace {
     /// The tabs as the session keeps them, now ([`session_record`]).
     fn session_now(&self, cx: &App) -> (Vec<String>, Vec<crate::settings::SessionPane>) {
         let tabs: Vec<(Location, Option<(Location, bool)>)> =
-            self.tabs.iter().map(|t| (t.left.read(cx).location().clone(), t.right.as_ref().map(|r| (r.read(cx).location().clone(), t.right_active)))).collect();
+            self.strip(false).0.iter().map(|t| (t.left.read(cx).location().clone(), t.right.as_ref().map(|r| (r.read(cx).location().clone(), t.right_active)))).collect();
         session_record(&tabs)
-    }
-
-    /// Gives tab `ix` its second pane at `loc` (a tab of the last session that was split); `active`: that pane has the focus.
-    fn open_second_pane(&mut self, ix: usize, loc: Location, active: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if ix >= self.tabs.len() || self.tabs[ix].right.is_some() {
-            return;
-        }
-        let view = self.new_view(loc, window, cx);
-        view.update(cx, |v, _| v.dual = true);
-        self.tabs[ix].left.update(cx, |v, _| v.dual = true);
-        self.tabs[ix].right = Some(view);
-        self.tabs[ix].right_active = active;
     }
 
     fn active_tab(&self) -> &Entity<FolderView> {
@@ -1474,9 +1458,13 @@ impl Workspace {
     }
 
     fn new_view(&mut self, loc: Location, window: &mut Window, cx: &mut Context<Self>) -> Entity<FolderView> {
+        self.make_view(loc, false, window, cx)
+    }
+
+    fn make_view(&mut self, loc: Location, deferred: bool, window: &mut Window, cx: &mut Context<Self>) -> Entity<FolderView> {
         let places = self.places.clone();
         let images = self.images.clone();
-        let tab = cx.new(|cx| FolderView::new(loc, places, images, cx));
+        let tab = cx.new(|cx| if deferred { FolderView::new_deferred(loc, places, images, cx) } else { FolderView::new(loc, places, images, cx) });
         if let Some(pk) = self.picker.clone() {
             tab.update(cx, |v, cx| v.set_picking(pk.patterns(), pk.folders_only(), cx));
         }
@@ -1500,19 +1488,19 @@ impl Workspace {
                 }
             }
             FolderEvent::OpenInNewTab(loc) => {
-                let keep = this.active;
+                let keep = this.active_tab().clone();
                 this.open_tab(loc.clone(), window, cx);
                 // a view asked for by name (disk usage) is what the user wants to see now
                 let wanted = matches!(loc, Location::DiskUsage(_));
                 if !wanted && !cx.global::<crate::settings::Settings>().focus_new_tab {
-                    this.activate(keep, window, cx);
+                    this.restore_front(&keep, window, cx);
                 }
             }
             FolderEvent::OpenInBackgroundTab(loc) => {
                 // The user asked for the background by name: the tab in front stays, whatever the setting says.
-                let keep = this.active;
+                let keep = this.active_tab().clone();
                 this.open_tab(loc.clone(), window, cx);
-                this.activate(keep, window, cx);
+                this.restore_front(&keep, window, cx);
             }
             // (and for the front: the new tab is the one shown)
             FolderEvent::OpenInFrontTab(loc) => this.open_tab(loc.clone(), window, cx),
@@ -1592,7 +1580,7 @@ impl Workspace {
 
     /// Another tab that shows Settings: Settings is opened once per window, a second request goes to that tab (issue 281).
     fn settings_tab_elsewhere(&self, cx: &App) -> Option<usize> {
-        self.tabs.iter().enumerate().find_map(|(i, t)| {
+        self.all_tabs().enumerate().find_map(|(i, t)| {
             let shows = std::iter::once(&t.left).chain(t.right.as_ref()).any(|v| matches!(v.read(cx).location(), Location::Settings));
             (i != self.active && shows).then_some(i)
         })
@@ -1601,17 +1589,17 @@ impl Workspace {
     /// A tab that shows `loc` in one of its panes: the active one when it does, else the first.
     fn tab_showing(&self, loc: &Location, cx: &App) -> Option<usize> {
         let shows = |t: &Tab| std::iter::once(&t.left).chain(t.right.as_ref()).any(|v| v.read(cx).location() == loc);
-        if self.tabs.get(self.active).is_some_and(shows) { Some(self.active) } else { self.tabs.iter().position(shows) }
+        if self.tabs.get(self.active).is_some_and(shows) { Some(self.active) } else { self.all_tabs().position(shows) }
     }
 
     /// A folder opened in a new tab from outside the file list (the sidebar, the folder tree, the address bar, a bookmark), by a
     /// middle click or Ctrl+click: in front or behind as Settings › General › "Always switch to a newly opened tab" says, the
     /// same as from the list; `shift` turns it round for this one click, as in browsers.
     pub(crate) fn open_tab_as_set(&mut self, loc: Location, shift: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let keep = self.active;
+        let keep = self.active_tab().clone();
         self.open_tab(loc, window, cx);
         if cx.global::<crate::settings::Settings>().focus_new_tab == shift {
-            self.activate(keep, window, cx);
+            self.restore_front(&keep, window, cx);
         }
     }
 
@@ -1621,7 +1609,7 @@ impl Workspace {
         if matches!(loc, Location::Settings | Location::RecycleBin)
             && let Some(ix) = self.tab_showing(&loc, cx)
         {
-            self.activate(ix, window, cx);
+            self.activate_window_tab(ix, window, cx);
             return;
         }
         let view = self.new_view(loc, window, cx);
@@ -1648,7 +1636,7 @@ impl Workspace {
         }
         self.activate(ix, window, cx);
         // Settings → "Open new tabs in dual pane"
-        if cx.global::<crate::settings::Settings>().dual_pane_new_tabs && self.tabs[ix].left.read(cx).location().path().is_some() {
+        if self.other_strip.is_none() && cx.global::<crate::settings::Settings>().dual_pane_new_tabs && self.tabs[ix].left.read(cx).location().path().is_some() {
             self.toggle_dual_pane(window, cx);
         }
     }
@@ -1684,6 +1672,15 @@ impl Workspace {
 
     /// Opens/closes the second pane of the current tab (it starts at the same folder).
     fn toggle_dual_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.independent() {
+            self.collapse_strip(window, cx);
+            return;
+        }
+        if let Some(strip) = &mut self.other_strip {
+            strip.collapsed = false;
+            self.activate(self.active, window, cx);
+            return;
+        }
         let ix = self.active;
         if self.tabs[ix].right.is_some() {
             self.tabs[ix].right = None;
@@ -1706,7 +1703,7 @@ impl Workspace {
 
     /// Names the pane that owns the settings page's lens: the focused pane of the shown tab when `owner`, else none.
     fn assign_settings_lens(&self, owner: bool, cx: &mut Context<Self>) {
-        let tab = &self.tabs[self.active];
+        let tab = self.shown_tab();
         let focused = tab.view().clone();
         for v in std::iter::once(&tab.left).chain(tab.right.as_ref()) {
             let on = owner && *v == focused;
@@ -1718,6 +1715,11 @@ impl Workspace {
 
     /// The pane next to `view` when its tab is split.
     fn other_pane(&self, view: &Entity<FolderView>) -> Option<Entity<FolderView>> {
+        if self.independent() {
+            let shown = self.shown_tab();
+            if &shown.left == view { return shown.right; }
+            return (shown.right.as_ref() == Some(view)).then_some(shown.left);
+        }
         self.tabs.iter().find_map(|t| match &t.right {
             Some(r) if r == view => Some(t.left.clone()),
             Some(r) if &t.left == view => Some(r.clone()),
@@ -1725,7 +1727,12 @@ impl Workspace {
         })
     }
 
-    fn set_active_pane(&mut self, right: bool, cx: &mut Context<Self>) {
+    fn set_active_pane(&mut self, right: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.independent() && right != self.right_focused() {
+            self.swap_strips();
+            self.activate(self.active, window, cx);
+            return;
+        }
         let t = &mut self.tabs[self.active];
         if t.right.is_some() && t.right_active != right {
             t.right_active = right;
@@ -1739,6 +1746,10 @@ impl Workspace {
         }
         let other = ix != self.active;
         self.active = ix;
+        self.update_visible_tabs(cx);
+        if self.independent() {
+            self.pane_scroll[self.right_focused() as usize].scroll_to_item(ix);
+        }
         if other {
             // a bin shown in the tab that comes to the front is read again (issue 609)
             self.active_tab().update(cx, |v, cx| v.reload_bin(cx));
@@ -1769,6 +1780,13 @@ impl Workspace {
         if let Some(Location::Path(dir)) = self.tabs.get(ix).map(|t| t.view().read(cx).location().clone()) {
             std::thread::spawn(move || rf_win::shell::note_recent(&dir));
         }
+        if self.tabs.len() == 1 && self.independent() {
+            self.closed.push(self.active_tab().read(cx).location().clone());
+            self.swap_strips();
+            self.other_strip = None;
+            self.activate(self.active, window, cx);
+            return;
+        }
         if self.tabs.len() <= 1 {
             // the window can stay, its tab going Home (issue 456); a Home tab stays as it is
             if cx.global::<crate::settings::Settings>().last_tab_close == crate::settings::LastTabClose::Home {
@@ -1796,25 +1814,14 @@ impl Workspace {
     /// that were open, which go to the closed tabs (Ctrl+Shift+T brings them back).
     fn take_named_session(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(named) = cx.global::<crate::settings::Settings>().saved_sessions.iter().find(|s| s.name == name).cloned() else { return };
-        let old = self.tabs.len();
-        for t in &named.tabs {
-            self.open_tab(session_place(t), window, cx);
-        }
-        if self.tabs.len() == old {
-            // (a session with no tab leaves the window as it is)
-            return;
-        }
-        for (ix, loc, active) in panes_to_restore(&named.panes, self.tabs.len() - old) {
-            self.open_second_pane(old + ix, loc, active, window, cx);
-        }
-        for i in (0..old).rev() {
-            let tab = self.tabs.remove(i);
-            self.closed.push(tab.view().read(cx).location().clone());
-        }
+        if named.tabs.is_empty() { return; }
+        let closed: Vec<_> = self.all_tabs().map(|t| t.view().read(cx).location().clone()).collect();
+        self.closed.extend(closed.into_iter().rev());
+        self.tabs.clear();
+        self.other_strip = None;
         self.tab_scrolled_to = None;
         self.session_name = Some(named.name.clone());
-        let a = named.active.min(self.tabs.len() - 1);
-        self.activate(a, window, cx);
+        self.restore_strips(&named.tabs, named.active, &named.panes, named.other_tabs.as_ref(), window, cx);
     }
 
     fn close_other_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1889,7 +1896,8 @@ impl Workspace {
     /// replaces something without asking is one, whatever the dialog's small print says).
     fn save_named_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (tabs, panes) = self.session_now(cx);
-        let active = self.active;
+        let active = self.strip(false).1;
+        let other_tabs = self.saved_other_strip(cx);
         let taken: Vec<String> = cx.global::<crate::settings::Settings>().saved_sessions.iter().map(|s| s.name.clone()).collect();
         let first = free_session_name(&taken);
         let asked = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
@@ -1910,7 +1918,7 @@ impl Workspace {
                         *asked.borrow_mut() = Some(name.clone());
                         return Err(t!("Bu adla kaydedilmiş bir oturum var. Üzerine yazmak için yeniden Kaydet'e basın.").to_string());
                     }
-                    let session = crate::settings::NamedSession { name: name.clone(), tabs: tabs.clone(), panes: panes.clone(), active };
+                    let session = crate::settings::NamedSession { name: name.clone(), tabs: tabs.clone(), panes: panes.clone(), other_tabs: other_tabs.clone(), active };
                     crate::settings::update(cx, move |s| remember_named(&mut s.saved_sessions, session));
                     // (the window now holds that session: its name goes beside the tabs)
                     let _ = me.update(cx, |ws, cx| {
@@ -2103,7 +2111,7 @@ impl Workspace {
 
     fn release_drive(&mut self, letter: char, cx: &mut Context<Self>) {
         let views: Vec<Entity<FolderView>> =
-            self.tabs.iter().flat_map(|t| std::iter::once(t.left.clone()).chain(t.right.clone())).collect();
+            self.all_tabs().flat_map(|t| std::iter::once(t.left.clone()).chain(t.right.clone())).collect();
         let mut moved = false;
         for v in views {
             let here = v.read(cx).location().path().is_some_and(|p| on_drive(p, letter));
@@ -2179,7 +2187,7 @@ impl Workspace {
         // the tab search: this window's open tabs, then the closed ones, the last closed first
         let tabs = if mode == PaletteMode::Tabs {
             use crate::command_palette::TabEntry;
-            let open = self.tabs.iter().enumerate().map(|(i, t)| {
+            let open = self.all_tabs().enumerate().map(|(i, t)| {
                 let v = t.view().read(cx);
                 let detail = v.location().path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
                 TabEntry { label: v.title(cx), detail, closed: false, id: i }
@@ -2210,9 +2218,7 @@ impl Workspace {
                     }
                 }
                 PaletteEvent::Tab { closed: false, id } => {
-                    if *id < this.tabs.len() {
-                        this.activate(*id, window, cx);
-                    }
+                    this.activate_window_tab(*id, window, cx);
                 }
                 PaletteEvent::Tab { closed: true, id } => {
                     if *id < this.closed.len() {
@@ -2284,7 +2290,7 @@ impl Workspace {
 
     fn navigate(&mut self, loc: Location, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(loc, Location::Settings) && let Some(ix) = self.settings_tab_elsewhere(cx) {
-            self.activate(ix, window, cx);
+            self.activate_window_tab(ix, window, cx);
             return;
         }
         // Settings and the Recycle Bin in a tab of their own when the setting says so, unless the tab in front shows nothing to keep:
@@ -2369,7 +2375,7 @@ impl Workspace {
                 let _ = me.update(cx, |ws, cx| f(ws, w, cx));
             }
         };
-        let split = self.tabs[self.active].right.is_some();
+        let split = self.is_split();
         let vertical = cx.global::<crate::settings::Settings>().dual_pane_vertical;
         let mut items = vec![
             Item::action(t!("Yeni pencere"), MenuIcon::Lucide(L::AppWindow), |w, cx| w.dispatch_action(Box::new(NewWindow), cx)).hint("Ctrl+N"),
@@ -2428,7 +2434,7 @@ impl Workspace {
 
     fn split_pane(&mut self, side_by_side: bool, window: &mut Window, cx: &mut Context<Self>) {
         crate::settings::update(cx, |s| s.dual_pane_vertical = side_by_side);
-        if self.tabs[self.active].right.is_none() {
+        if !self.is_split() {
             self.toggle_dual_pane(window, cx);
         }
     }
@@ -2440,6 +2446,15 @@ impl Workspace {
 
     /// Closes the focused pane of a split tab; the other one stays.
     fn close_active_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.independent() {
+            // Keep the other group in front when closing the focused pane.
+            if !self.right_focused() {
+                self.swap_strips();
+                self.other_strip.as_mut().unwrap().right_focused = false;
+            }
+            self.collapse_strip(window, cx);
+            return;
+        }
         let t = &mut self.tabs[self.active];
         let Some(right) = t.right.take() else { return };
         if !t.right_active {
@@ -2834,8 +2849,9 @@ impl Workspace {
         let reach_top = window.is_maximized() && cx.global::<crate::settings::Settings>().tabs_reach_top;
         let row_h = f32::from(theme::titlebar_h());
         // tabs of folders with the same name: each gets a folder above it that tells them apart (issue 243)
-        let hints = tab_hints(&self.tabs.iter().map(|t| t.view().read(cx).location().path().map(Path::to_path_buf)).collect::<Vec<_>>());
-        for (i, tab) in self.tabs.iter().enumerate() {
+        let top_tabs = if self.independent() { &[][..] } else { self.tabs.as_slice() };
+        let hints = tab_hints(&top_tabs.iter().map(|t| t.view().read(cx).location().path().map(Path::to_path_buf)).collect::<Vec<_>>());
+        for (i, tab) in top_tabs.iter().enumerate() {
             let (title, icon, location) = {
                 let view = tab.view().read(cx);
                 (view.title(cx), view.tab_icon(), view.location().clone())
@@ -3211,8 +3227,7 @@ impl Workspace {
                         ),
                     )
                     .children(session_label)
-                    .child(tabs)
-                    .child(new_tab),
+                    .when(!self.independent(), |d| d.child(tabs).child(new_tab)),
             )
     }
 
@@ -3341,10 +3356,10 @@ impl Workspace {
                 let me = me.clone();
                 move |w: &mut Window, cx: &mut App| {
                     let _ = me.update(cx, |ws, cx| {
-                        let keep = ws.active;
+                        let keep = ws.active_tab().clone();
                         ws.open_tab(Location::Downloads, w, cx);
                         if !cx.global::<crate::settings::Settings>().focus_new_tab {
-                            ws.activate(keep, w, cx);
+                            ws.restore_front(&keep, w, cx);
                         }
                     });
                 }
@@ -3410,10 +3425,10 @@ impl Workspace {
         let mut items = vec![
             Item::action(t!("Aç"), MenuIcon::Lucide(L::SquareArrowOutUpRight), with(|ws, p, w, cx| ws.navigate(Location::Path(p), w, cx))),
             Item::action(t!("Yeni sekmede aç"), MenuIcon::Lucide(L::SquarePlus), with(|ws, p, w, cx| {
-                let keep = ws.active;
+                let keep = ws.active_tab().clone();
                 ws.open_tab(Location::Path(p), w, cx);
                 if !cx.global::<crate::settings::Settings>().focus_new_tab {
-                    ws.activate(keep, w, cx);
+                    ws.restore_front(&keep, w, cx);
                 }
             })),
             Item::action(t!("Yeni pencerede aç"), MenuIcon::Lucide(L::AppWindow), with(|_, p, w, cx| {
@@ -3643,7 +3658,7 @@ impl Workspace {
             crate::settings::update(cx, |s| s.pinned = Some(list));
         }
         self.places.update(cx, |p, cx| p.refresh(cx));
-        for t in &self.tabs {
+        for t in self.all_tabs() {
             for v in std::iter::once(&t.left).chain(t.right.as_ref()) {
                 let moved = match v.read(cx).location() {
                     Location::Path(p) => p.strip_prefix(from).ok().map(|rest| to.join(rest)),
@@ -4143,7 +4158,7 @@ impl Workspace {
             let (u, r) = crate::undo::next_labels();
             (u.is_some(), r.is_some())
         };
-        let (ext_shown, dual_on, shelf_on) = (cx.global::<crate::settings::Settings>().show_extensions, self.tabs[self.active].right.is_some(), self.shelf_open);
+        let (ext_shown, dual_on, shelf_on) = (cx.global::<crate::settings::Settings>().show_extensions, self.is_split(), self.shelf_open);
         let popups_open = self.popups_open(cx);
         let drop = |id: &'static str, icon: L, label: Option<&'static str>, tip: &'static str, enabled: bool, look: crate::toolbar_layout::Look, cx: &mut Context<Self>, which: fn(&Self, &App) -> crate::ctx_menu::BarMenu| {
             // (a word of its own, or the tooltip's: "Sırala ve gruplandır")
@@ -4330,7 +4345,7 @@ impl Workspace {
                 // (in the Explorer look only: in the other one they stand in the right group)
                 "sort" => on("sort").then(|| drop("cb-sort", L::ArrowUpDown, sort_label, "Sırala ve gruplandır", in_folder, look("sort"), cx, |_, _| crate::ctx_menu::BarMenu::Sort).into_any_element()),
                 "view" => on("view").then(|| {
-                    drop("cb-view", L::LayoutGrid, view_label, "Görünüm", true, look("view"), cx, move |this, _| crate::ctx_menu::BarMenu::View { dual: this.tabs[this.active].right.is_some(), shelf: this.shelf_open }).into_any_element()
+                    drop("cb-view", L::LayoutGrid, view_label, "Görünüm", true, look("view"), cx, move |this, _| crate::ctx_menu::BarMenu::View { dual: this.is_split(), shelf: this.shelf_open }).into_any_element()
                 }),
                 _ => None,
             };
@@ -4461,7 +4476,7 @@ impl Workspace {
                         .into_any_element()}),
                         "sort" => (!windows_theme && on("sort")).then(|| drop("cb-sort", L::ArrowUpDown, None, "Sırala ve gruplandır", in_folder, look("sort"), cx, |_, _| crate::ctx_menu::BarMenu::Sort).into_any_element()),
                         "view" => (!windows_theme && on("view")).then(|| {
-                            drop("cb-view", L::LayoutGrid, None, "Görünüm", true, look("view"), cx, move |this, _| crate::ctx_menu::BarMenu::View { dual: this.tabs[this.active].right.is_some(), shelf: this.shelf_open }).into_any_element()
+                            drop("cb-view", L::LayoutGrid, None, "Görünüm", true, look("view"), cx, move |this, _| crate::ctx_menu::BarMenu::View { dual: this.is_split(), shelf: this.shelf_open }).into_any_element()
                         }),
                         // (the line before it stays with it, wherever it stands)
                         "preview" => on("preview").then(|| h_flex().items_center().child(sep()).child({
@@ -4986,7 +5001,7 @@ impl Workspace {
                     if matches!(target2, Location::Home | Location::RecycleBin)
                         && let Some(ix) = this.tab_showing(&target2, cx)
                     {
-                        this.activate(ix, window, cx);
+                        this.activate_window_tab(ix, window, cx);
                         return;
                     }
                     this.open_tab_as_set(target2.clone(), ev.modifiers.shift, window, cx);
@@ -6538,6 +6553,7 @@ impl Render for Workspace {
             static FIRST: std::sync::Once = std::sync::Once::new();
             FIRST.call_once(|| crate::start_mark("first render"));
         }
+        self.sync_pane_mode(window, cx);
         crate::image_cache::set_ui_scale(window.scale_factor());
         // the text size (Settings > Appearance, issue 89): the window's base size, which the texts are given in
         let rem = crate::settings::rem_for(cx.global::<crate::settings::Settings>().text_percent);
@@ -6663,7 +6679,7 @@ impl Render for Workspace {
         self.viewport_w = f32::from(window.viewport_size().width);
         // (the tab strip's selected tab and "+" button are lenses over glass; they claim them while the strip is built)
         let glass_on = self.glass_shown && self.glass_hwnd != 0;
-        self.tab_lens = glass_on;
+        self.tab_lens = glass_on && !self.independent();
         self.tab_lens_claimed = false;
         self.plus_lens_claimed = false;
         let titlebar = self.render_titlebar(&p, window, cx);
@@ -6898,20 +6914,24 @@ impl Render for Workspace {
         // Keep the saved session current (so it survives a crash or forced shutdown).
         let (session, panes) = self.session_now(cx);
         let key = session_key(&session, &panes);
-        if key != self.last_session && self.picker.is_none() {
+        let active = self.strip(false).1;
+        let other_tabs = self.saved_other_strip(cx);
+        let other_key = other_tabs.clone().map(|s| (active, s));
+        if (key != self.last_session || other_key != self.last_other_strip) && self.picker.is_none() {
+            self.last_other_strip = other_key;
             self.last_session = key;
-            let active = self.active;
             cx.defer(move |cx| {
                 cx.update_global::<crate::settings::Settings, _>(|s, _| {
                     s.session_tabs = session;
                     s.session_panes = panes;
+                    s.session_other_tabs = other_tabs;
                     s.session_active = active;
                 });
                 let snapshot = cx.global::<crate::settings::Settings>().clone();
                 std::thread::spawn(move || snapshot.save());
             });
         }
-        let tab_state = self.tabs[self.active].clone();
+        let tab_state = self.shown_tab();
         let content: AnyElement = match &tab_state.right {
             None => div().size_full().child(tab_state.left.clone()).into_any_element(),
             Some(right) => {
@@ -6951,15 +6971,16 @@ impl Render for Workspace {
                         .when(side_by_side, |d| d.h_full())
                         .when(!side_by_side, |d| d.w_full())
                         .relative()
-                        .capture_any_mouse_down(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                        .capture_any_mouse_down(cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                             // (in the Open / Save dialog: a pick of the user's own from now on, see PickSession::touched)
                             if let Some(s) = this.picker() {
                                 s.touched.set(true);
                             }
-                            this.set_active_pane(is_right, cx)
+                            this.set_active_pane(is_right, window, cx)
                         }))
-                        .when_some(path_strip, |d, strip| d.flex().flex_col().child(strip).child(div().flex_1().min_h_0().child(view.clone())))
-                        .when(!show_paths, |d| d.child(view.clone()))
+                        .flex().flex_col().children(path_strip)
+                        .child(div().flex_1().min_h_0().child(view.clone()))
+                        .when(self.independent(), |d| d.child(self.bottom_tabs(is_right, &p, cx)))
                         .when(active, |d| {
                             d.child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(p.accent))
                         })
@@ -7261,8 +7282,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &GoSettings, window, cx| this.navigate(Location::Settings, window, cx)))
             .on_action(cx.listener(|this, _: &GoRecycleBin, window, cx| this.navigate(Location::RecycleBin, window, cx)))
             .on_action(cx.listener(|this, _: &SwitchPane, window, cx| {
-                let r = !this.tabs[this.active].right_active;
-                this.set_active_pane(r, cx);
+                let r = !this.right_focused();
+                this.set_active_pane(r, window, cx);
                 this.focus_active(window, cx);
             }))
             .on_action(cx.listener(|this, _: &ViewDetails, _, cx| this.with_tab(cx, |v, cx| v.set_view_mode(ViewMode::Details, cx))))

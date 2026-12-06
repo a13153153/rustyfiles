@@ -106,7 +106,18 @@ pub struct NamedSession {
     pub name: String,
     pub tabs: Vec<String>,
     pub panes: Vec<SessionPane>,
+    pub other_tabs: Option<SavedPaneTabs>,
     pub active: usize,
+}
+
+/// The right tab strip in a window with independent folder tabs. The usual session tabs hold the left strip.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedPaneTabs {
+    pub tabs: Vec<String>,
+    pub active: usize,
+    pub right_focused: bool,
+    pub collapsed: bool,
 }
 
 /// The second pane of a tab in the saved session (issue 20: a window split in two came back with one pane, at the left pane's
@@ -786,6 +797,7 @@ pub struct Settings {
     /// The tabs of the last session that were split in two: the second pane of each (see [`SessionPane`]). A tab that is not named
     /// here had one pane.
     pub session_panes: Vec<SessionPane>,
+    pub session_other_tabs: Option<SavedPaneTabs>,
     /// Sessions saved by name (the tab strip's menu: "Save session…", "Open session").
     pub saved_sessions: Vec<NamedSession>,
     /// User pins. `None` = the default known folders.
@@ -896,6 +908,7 @@ pub struct Settings {
     /// In dual pane, each pane shows its own folder's path above it (on): the address bar shows only the active pane's, and to see
     /// where the other one is one had to switch to it (Discussion 732).
     pub dual_pane_paths: bool,
+    pub independent_pane_tabs: bool,
     /// A dual-pane tab shows both panes' folders in its title, left pane first ("ebooks | Children of Time"), instead of only the
     /// focused pane's (issue 915). Works together with `tab_shows_path`: then both panes' paths are shown, cut at the end.
     /// The focused pane's part is highlighted, so the title still tells which pane is active.
@@ -1456,6 +1469,7 @@ impl Default for Settings {
             restore_session: true,
             session_tabs: Vec::new(),
             session_panes: Vec::new(),
+            session_other_tabs: None,
             session_active: 0,
             saved_sessions: Vec::new(),
             pinned: None,
@@ -1504,6 +1518,7 @@ impl Default for Settings {
             dual_pane_new_tabs: false,
             dual_pane_vertical: true,
             dual_pane_paths: true,
+            independent_pane_tabs: false,
             dual_pane_tab_titles: false,
             dual_pane_split: 0.5,
             menu: MenuPrefs::default(),
@@ -2442,6 +2457,26 @@ mod tests {
         // an entry that names only its tab reads with the rest at their defaults
         let part: Settings = toml::from_str("[[session_panes]]\ntab = 1").unwrap();
         assert_eq!(part.session_panes, [SessionPane { tab: 1, location: String::new(), active: false }]);
+    }
+
+    #[test]
+    fn independent_strips_keep_their_own_selection_and_hidden_right_tabs() {
+        use super::{NamedSession, SavedPaneTabs};
+        let left = vec!["left-a".into(), "left-b".into()];
+        for (right_focused, collapsed) in [(true, false), (false, true)] {
+            let other = Some(SavedPaneTabs { tabs: vec!["right-a".into(), "right-b".into(), "right-c".into()],
+                active: 2, right_focused, collapsed });
+            let named = NamedSession { name: "layout".into(), tabs: left.clone(), active: 1, other_tabs: other.clone(), ..Default::default() };
+            let settings = Settings { independent_pane_tabs: true, session_tabs: left.clone(), session_active: 1,
+                session_other_tabs: other.clone(), saved_sessions: vec![named.clone()], ..Default::default() };
+            let back = Settings::parse_lenient(&toml::to_string(&settings).unwrap()).unwrap();
+            assert_eq!((back.session_tabs, back.session_active), (left.clone(), 1));
+            assert_eq!(back.session_other_tabs, other);
+            assert_eq!(back.saved_sessions, [named]);
+        }
+        let old = Settings::parse_lenient("session_tabs = ['left']").unwrap();
+        assert!(!old.independent_pane_tabs);
+        assert!(old.session_other_tabs.is_none());
     }
 
     #[test]

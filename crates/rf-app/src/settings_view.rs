@@ -1281,6 +1281,8 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     ));
 
     v.push(section(p, t!("Çift bölme")));
+    v.push(card(p, L::Columns2, t!("Her bölmenin altında bağımsız sekmeler"), None,
+        sw("independent-pane-tabs", p, s.independent_pane_tabs, |s, v| s.independent_pane_tabs = v)));
     v.push(card(p, L::Columns2, t!("Yeni sekmeleri çift bölmeyle aç"), None, sw("dual-new", p, s.dual_pane_new_tabs, |s, v| s.dual_pane_new_tabs = v)));
     v.push(card(
         p,

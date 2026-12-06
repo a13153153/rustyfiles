@@ -294,13 +294,13 @@ fn table(i: u16) -> Option<&'static HashMap<u32, &'static str>> {
         let mut texts: HashMap<_, _> = raw.into_iter()
             .filter_map(|(k, v)| Some((u32::from_str_radix(&k, 16).ok()?, &*Box::leak(v.into_boxed_str()))))
             .collect();
-        // The local counter-width field can ship before its translations reach the bundled language packs.
-        let rename_texts: &[(&str, &str)] = match LOCALES[i as usize].0 {
-            "zh-Hans" => &[("Basamak", "位数"), ("Basamak 1 ile 32 arasında olmalı", "位数必须在 1 到 32 之间")],
-            "zh-Hant" => &[("Basamak", "位數"), ("Basamak 1 ile 32 arasında olmalı", "位數必須介於 1 到 32 之間")],
+        // Local settings can ship before its translations reach the bundled language packs.
+        let local_texts: &[(&str, &str)] = match LOCALES[i as usize].0 {
+            "zh-Hans" => &[("Basamak", "位数"), ("Basamak 1 ile 32 arasında olmalı", "位数必须在 1 到 32 之间"), ("Her bölmenin altında bağımsız sekmeler", "每栏底部显示独立标签页")],
+            "zh-Hant" => &[("Basamak", "位數"), ("Basamak 1 ile 32 arasında olmalı", "位數必須介於 1 到 32 之間"), ("Her bölmenin altında bağımsız sekmeler", "每欄底部顯示獨立分頁")],
             _ => &[],
         };
-        for &(key, text) in rename_texts {
+        for &(key, text) in local_texts {
             texts.entry(key_id(key)).or_insert(text);
         }
         texts

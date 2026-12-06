@@ -2479,6 +2479,7 @@ pub const EN: &[(&str, &str)] = &[
     ("oran", "share ratio"),
     ("gönderildi", "uploaded"),
     ("Çift bölmede her bölmenin yolu", "Each pane's path in dual pane"),
+    ("Her bölmenin altında bağımsız sekmeler", "Independent tabs below each pane"),
     ("Her bölmenin üstünde kendi klasörünün yolu durur; adres çubuğu yalnızca etkin bölmeninkini gösterir", "Each pane shows its own folder's path above it; the address bar shows only the active pane's"),
     ("Çift bölmede sekmede iki bölmenin klasörü", "Dual pane: both panes' folders on the tab"),
     ("Çift bölmeli sekme başlığında her iki bölmenin klasörünü gösterir (sol bölme önce); etkin bölmenin kısmı vurgulanır", "A dual-pane tab shows both panes' folders in its title, left pane first; the focused pane's part is highlighted"),
