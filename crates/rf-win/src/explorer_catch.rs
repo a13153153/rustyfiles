@@ -16,12 +16,13 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, EVENT_OBJECT_SHOW, GA_ROOT, GetAncestor, GetMessageW, KillTimer, MSG, OBJID_WINDOW, PostMessageW, SW_HIDE, SW_SHOW, SetTimer, ShowWindow,
-    TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WM_TIMER,
+    DispatchMessageW, EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetMessageW, GetWindowLongPtrW, KillTimer, LWA_ALPHA, MSG,
+    OBJID_WINDOW, PostMessageW, SW_HIDE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes,
+    SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WM_TIMER, WS_EX_LAYERED,
 };
 
 /// Where an Explorer window was: its folder, and the item selected in it.
@@ -69,13 +70,35 @@ pub fn set(on: bool, found: impl Fn(Caught) + Send + 'static) {
 }
 
 thread_local! {
-    /// Windows seen (shown at least once), and those waiting to be read: (window, first seen).
+    /// Windows seen (created or shown at least once), and those waiting to be read: (window, first seen, old extended style when made transparent).
     static SEEN: std::cell::RefCell<HashSet<isize>> = std::cell::RefCell::new(HashSet::new());
-    static WAITING: std::cell::RefCell<Vec<(isize, Instant)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static WAITING: std::cell::RefCell<Vec<(isize, Instant, Option<isize>)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-unsafe extern "system" fn on_show(_: HWINEVENTHOOK, _: u32, hwnd: HWND, id_object: i32, id_child: i32, _: u32, _: u32) {
-    if id_object != OBJID_WINDOW.0 || id_child != 0 || hwnd.is_invalid() || !ON.load(Ordering::Relaxed) {
+/// Makes a non-layered window fully transparent, returning the extended style to restore. An empty window region still lets DWM show
+/// Explorer's frame transition; this style and alpha stay in place until the frame is ready to be taken over.
+fn transparent(hwnd: HWND) -> Option<isize> {
+    unsafe {
+        let old = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if old as u32 & WS_EX_LAYERED.0 != 0 {
+            return None;
+        }
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, old | WS_EX_LAYERED.0 as isize);
+        if SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA).is_err() {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, old);
+            return None;
+        }
+        Some(old)
+    }
+}
+
+unsafe extern "system" fn on_window(_: HWINEVENTHOOK, event: u32, hwnd: HWND, id_object: i32, id_child: i32, _: u32, _: u32) {
+    if !matches!(event, EVENT_OBJECT_CREATE | EVENT_OBJECT_SHOW)
+        || id_object != OBJID_WINDOW.0
+        || id_child != 0
+        || hwnd.is_invalid()
+        || !ON.load(Ordering::Relaxed)
+    {
         return;
     }
     // top-level Explorer frames only
@@ -83,35 +106,62 @@ unsafe extern "system" fn on_show(_: HWINEVENTHOOK, _: u32, hwnd: HWND, id_objec
         return;
     }
     let key = hwnd.0 as isize;
+    // CREATE usually gets here about half a second before SHOW. If this is the later SHOW for a window already made transparent below,
+    // hide its real frame too; that keeps the old SHOW-only fallback for systems on which making it transparent failed.
+    if WAITING.with(|w| w.borrow().iter().any(|(k, _, _)| *k == key)) {
+        if event == EVENT_OBJECT_SHOW {
+            log::debug!("explorer catch: layered at show for {key:#x}: {}", unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_LAYERED.0 != 0 });
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+        return;
+    }
     if !SEEN.with(|s| s.borrow_mut().insert(key)) {
         return;
     }
     if now_ms() < QUIET_UNTIL.load(Ordering::Relaxed) {
         return;
     }
-    // Hidden at once, while it is read (issue 781: it was seen for about 750 ms before it closed; hidden here, about 18 ms). The
-    // shell's list of windows still reads a hidden window. One that turns out not to be ours is shown again (`look_at_waiting`).
-    unsafe {
-        let _ = ShowWindow(hwnd, SW_HIDE);
+    // Full transparency on CREATE stops Explorer's first blank frame and its DWM border from reaching the screen. SHOW is still hidden
+    // as the fallback (issue 781: it used to be seen for about 750 ms before it closed; hiding SHOW cut that to about 18 ms). The
+    // shell's list still reads either kind of hidden window. One that turns out not to be ours gets its old style and is shown below.
+    let old_style = transparent(hwnd);
+    log::debug!("explorer catch: transparent at {} for {key:#x}: {}", if event == EVENT_OBJECT_CREATE { "create" } else { "show" }, old_style.is_some());
+    if event == EVENT_OBJECT_SHOW {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
     }
-    WAITING.with(|w| w.borrow_mut().push((key, Instant::now())));
+    WAITING.with(|w| w.borrow_mut().push((key, Instant::now(), old_style)));
 }
 
 /// Shows again a window that was hidden while it was read and is not taken over.
-fn give_back(key: isize) {
+fn give_back(key: isize, old_style: Option<isize>) {
+    let hwnd = HWND(key as *mut _);
     unsafe {
-        let _ = ShowWindow(HWND(key as *mut _), SW_SHOW);
+        if let Some(old) = old_style {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, old);
+            let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
+        }
+        let _ = ShowWindow(hwnd, SW_SHOW);
     }
 }
 
 fn run() {
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-    let hook = unsafe {
-        SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_show), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)
+    let create_hook = unsafe {
+        SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE, None, Some(on_window), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)
     };
-    if hook.is_invalid() {
-        log::warn!("explorer catch: the window hook could not be set");
+    let show_hook = unsafe {
+        SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_window), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)
+    };
+    if show_hook.is_invalid() {
+        log::warn!("explorer catch: the show-window hook could not be set");
         return;
+    }
+    if create_hook.is_invalid() {
+        log::warn!("explorer catch: the create-window hook could not be set; new Explorer windows are hidden after they show");
     }
     // a look at the waiting windows five times a second
     let timer = unsafe { SetTimer(None, 0, 200, None) };
@@ -130,12 +180,12 @@ fn run() {
 }
 
 fn look_at_waiting() {
-    let due: Vec<(isize, Instant)> = WAITING.with(|w| w.borrow().iter().copied().filter(|(_, t)| t.elapsed() >= SETTLE).collect());
-    for (key, first) in due {
+    let due: Vec<(isize, Instant, Option<isize>)> = WAITING.with(|w| w.borrow().iter().copied().filter(|(_, t, _)| t.elapsed() >= SETTLE).collect());
+    for (key, first, old_style) in due {
         if !ON.load(Ordering::Relaxed) {
             // switched off meanwhile: every window still waiting is shown again
-            for (k, _) in WAITING.with(|w| std::mem::take(&mut *w.borrow_mut())) {
-                give_back(k);
+            for (k, _, old_style) in WAITING.with(|w| std::mem::take(&mut *w.borrow_mut())) {
+                give_back(k, old_style);
             }
             return;
         }
@@ -154,20 +204,20 @@ fn look_at_waiting() {
             }
             // no file-system folder (This PC, Control Panel): left alone, and seen again at once
             ExplorerPlace::Elsewhere => {
-                give_back(key);
+                give_back(key, old_style);
                 true
             }
             // not ready yet: tried again for a while, then left alone (and shown)
             ExplorerPlace::NotReady => {
                 let over = first.elapsed() >= GIVE_UP;
                 if over {
-                    give_back(key);
+                    give_back(key, old_style);
                 }
                 over
             }
         };
         if done {
-            WAITING.with(|w| w.borrow_mut().retain(|(k, _)| *k != key));
+            WAITING.with(|w| w.borrow_mut().retain(|(k, _, _)| *k != key));
         }
     }
 }
