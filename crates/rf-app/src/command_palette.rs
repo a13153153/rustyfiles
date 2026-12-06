@@ -40,6 +40,9 @@ fn commands() -> Vec<Cmd> {
         cmd!("Yeni sekme", "Ctrl+T", L::Plus, NewTab),
         cmd!("Yeni pencere", "Ctrl+N", L::AppWindow, NewWindow),
         cmd!("Sekmeyi kapat", "Ctrl+W", L::X, CloseTab),
+        // (in the list so that Settings › Keyboard shortcuts shows them and they can be given other keys: issue 1066)
+        cmd!("Sonraki sekme", "Ctrl+Tab", L::ChevronRight, NextTab),
+        cmd!("Önceki sekme", "Ctrl+Shift+Tab", L::ChevronLeft, PrevTab),
         cmd!("Sekmeyi çoğalt", "Ctrl+Shift+K", L::Copy, DuplicateTab),
         cmd!("Diğer sekmeleri kapat", "", L::X, CloseOtherTabs),
         cmd!("Tüm sekmeleri kapat", "", L::X, CloseAllTabs),

@@ -1419,7 +1419,8 @@ const PEEK_FOR: Duration = Duration::from_millis(1500);
 
 /// Whether a dock is hidden for a full-screen program: when one is in front (`told`), unless the dock was just brought up over it
 /// for the Start panel (`peek_until` still ahead of `now`).
-/// Auto-hide: how long the pointer may be away from the dock before it goes down.
+/// Auto-hide: how long the pointer may be away from the dock before it goes down, unless the setting says otherwise
+/// (`Settings::dock_autohide_delay`).
 const AUTOHIDE_AFTER: Duration = Duration::from_millis(900);
 /// Auto-hide: how often the pointer is looked at (only while the setting is on).
 const AUTOHIDE_EVERY: Duration = Duration::from_millis(80);
@@ -1470,14 +1471,14 @@ fn sync_autohide(cx: &mut App) {
 /// this dock is open; `covered`: a window lies where the dock stands (always true unless the dock hides only for windows,
 /// `Settings::dock_autohide_windows`: then it stays up while nothing covers it and comes back when the last window there goes);
 /// `away_since`: since when the pointer has been away from it.
-fn autohide_decision(tucked: bool, at_edge: bool, near: bool, kept: bool, covered: bool, away_since: Instant, now: Instant) -> Option<bool> {
+fn autohide_decision(tucked: bool, at_edge: bool, near: bool, kept: bool, covered: bool, away_since: Instant, now: Instant, after: Duration) -> Option<bool> {
     if tucked {
         return (at_edge || kept || !covered).then_some(false);
     }
     if near || kept || !covered {
         return None;
     }
-    (now.duration_since(away_since) >= AUTOHIDE_AFTER).then_some(true)
+    (now.duration_since(away_since) >= after).then_some(true)
 }
 
 /// The pointer's place on the screen in device px.
@@ -1497,6 +1498,7 @@ fn autohide_step(cx: &mut App) -> bool {
     let active = host.active_dock().id;
     let busy = super::panel::is_open(cx) || super::app_menu::is_open(cx) || super::island_menu::is_open(cx);
     let for_windows = cx.try_global::<Settings>().is_some_and(|s| s.dock_autohide_windows);
+    let after = cx.try_global::<Settings>().map_or(AUTOHIDE_AFTER, |s| Duration::from_millis(u64::from(s.dock_autohide_delay) * 100));
     let looks: Vec<(MonId, rf_win::dock::layout::Rect, i32, bool)> = host
         .docks
         .iter()
@@ -1521,7 +1523,7 @@ fn autohide_step(cx: &mut App) -> bool {
         if !d.tucked && (near || kept) {
             d.inside_at = Some(now);
         }
-        match autohide_decision(d.tucked, at_edge, near, kept, covered, *d.inside_at.get_or_insert(now), now) {
+        match autohide_decision(d.tucked, at_edge, near, kept, covered, *d.inside_at.get_or_insert(now), now, after) {
             Some(down) => {
                 d.tucked = down;
                 d.inside_at = Some(now);
@@ -2291,17 +2293,19 @@ mod tests {
         use std::time::Instant;
         let t0 = Instant::now();
         // away below the edge: the bottom edge or an open panel brings it up, anything else leaves it away
-        assert_eq!(autohide_decision(true, true, true, false, true, t0, t0), Some(false));
-        assert_eq!(autohide_decision(true, false, false, true, true, t0, t0), Some(false), "the Start panel opened by the Windows key");
-        assert_eq!(autohide_decision(true, false, true, false, true, t0, t0 + AUTOHIDE_AFTER * 3), None, "over the band, not at the edge");
+        assert_eq!(autohide_decision(true, true, true, false, true, t0, t0, AUTOHIDE_AFTER), Some(false));
+        assert_eq!(autohide_decision(true, false, false, true, true, t0, t0, AUTOHIDE_AFTER), Some(false), "the Start panel opened by the Windows key");
+        assert_eq!(autohide_decision(true, false, true, false, true, t0, t0 + AUTOHIDE_AFTER * 3, AUTOHIDE_AFTER), None, "over the band, not at the edge");
         // up: stays while the pointer is over it or a panel is open, goes down once the pointer has been away long enough
-        assert_eq!(autohide_decision(false, false, true, false, true, t0, t0 + AUTOHIDE_AFTER * 3), None);
-        assert_eq!(autohide_decision(false, false, false, true, true, t0, t0 + AUTOHIDE_AFTER * 3), None);
-        assert_eq!(autohide_decision(false, false, false, false, true, t0, t0 + AUTOHIDE_AFTER / 2), None);
-        assert_eq!(autohide_decision(false, false, false, false, true, t0, t0 + AUTOHIDE_AFTER), Some(true));
+        assert_eq!(autohide_decision(false, false, true, false, true, t0, t0 + AUTOHIDE_AFTER * 3, AUTOHIDE_AFTER), None);
+        assert_eq!(autohide_decision(false, false, false, true, true, t0, t0 + AUTOHIDE_AFTER * 3, AUTOHIDE_AFTER), None);
+        assert_eq!(autohide_decision(false, false, false, false, true, t0, t0 + AUTOHIDE_AFTER / 2, AUTOHIDE_AFTER), None);
+        assert_eq!(autohide_decision(false, false, false, false, true, t0, t0 + AUTOHIDE_AFTER, AUTOHIDE_AFTER), Some(true));
+        // the wait set to "at once" (Settings › Dock): down as soon as the pointer is away
+        assert_eq!(autohide_decision(false, false, false, false, true, t0, t0, Duration::ZERO), Some(true));
         // hiding only for windows: nothing over the dock keeps it up, and the last window there going brings it back
-        assert_eq!(autohide_decision(false, false, false, false, false, t0, t0 + AUTOHIDE_AFTER * 3), None, "nothing covers it");
-        assert_eq!(autohide_decision(true, false, false, false, false, t0, t0), Some(false), "the window was closed or minimised");
+        assert_eq!(autohide_decision(false, false, false, false, false, t0, t0 + AUTOHIDE_AFTER * 3, AUTOHIDE_AFTER), None, "nothing covers it");
+        assert_eq!(autohide_decision(true, false, false, false, false, t0, t0, AUTOHIDE_AFTER), Some(false), "the window was closed or minimised");
         // and with the setting on it reserves no band
         let mut p = prefs(true, "");
         assert!(p.reserves());

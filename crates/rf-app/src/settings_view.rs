@@ -245,6 +245,25 @@ fn build_page(page: Page, p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyEle
     }
 }
 
+/// The message a second launch with `--settings=<page>` sends to the running copy: this, then the page's name.
+pub const OPEN_PAGE_PREFIX: &str = "rustyfiles-settings-page:";
+
+/// The page `--settings=<name>` asks for (an unknown name: DirectLook's, what the argument was first made for).
+pub fn page_from_arg(name: &str) -> Page {
+    match name {
+        "speed" => Page::Speed,
+        "general" => Page::General,
+        "appearance" => Page::Appearance,
+        "dock" => Page::Dock,
+        "filetypes" => Page::FileTypes,
+        "hypersearch" => Page::Search,
+        "advanced" => Page::Advanced,
+        "addons" => Page::Addons,
+        "about" => Page::About,
+        _ => Page::Look,
+    }
+}
+
 pub fn open_page(page: Page, cx: &mut App) {
     if ui(cx).page != page {
         // Each page starts at its top (issue 335: the page picked next stood where the last one had been scrolled to). A setting
@@ -818,7 +837,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                 .gap_3()
                 .items_center()
                 .relative()
-                .rounded(theme::RADIUS_SM)
+                .rounded(if lens { crate::glass::row_radius(36.) } else { theme::RADIUS_SM })
                 .text_sm()
                 .when(on && !lens, |d| d.bg(p.selection).child(theme::selection_pill(p)))
                 .when(on && lens && crate::glass::lens_phase(crate::look::window::hwnd_of(window), crate::glass::SLOT_SETTINGS) != crate::glass::LensPhase::Rest, |d| {
@@ -2400,6 +2419,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let hidden = s.sidebar_hidden.clone();
     let libs = s.show_libraries;
     let space = s.sidebar_drive_space;
+    let free = s.sidebar_drive_free;
     let (tree_on, tree_follow) = (s.sidebar_tree, s.sidebar_tree_follow);
     let pp = *p;
     v.push((AppearanceGroup::Sidebar, expander(
@@ -2418,6 +2438,9 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 })),
                 sub(&pp, t!("Sürücülerin doluluğunu sayıyla göster"), Some(t!("Her sürücünün çubuğunun altında kullanılan ve toplam alan")), switch("sb-drive-space", &pp, space, move |_, cx| {
                     settings::update(cx, |s| s.sidebar_drive_space = !space)
+                })),
+                sub(&pp, t!("Boş alanı göster"), Some(t!("Sayılar kullanılan yerine boş alanı ve toplamı söyler")), switch("sb-drive-free", &pp, free, move |_, cx| {
+                    settings::update(cx, |s| s.sidebar_drive_free = !free)
                 })),
                 sub(&pp, t!("Bulut ve Linux"), None, switch("sb-cloud", &pp, shown("cloud"), {
                     let on = shown("cloud");
@@ -4004,6 +4027,14 @@ fn normalize_exts(text: &str) -> String {
 
 #[cfg(test)]
 mod ext_tests {
+    /// The Dock's "Dock settings" opened DirectLook's page while rustyfiles ran: the page's name has to reach the running copy.
+    #[test]
+    fn a_settings_page_is_known_by_its_argument() {
+        assert_eq!(super::page_from_arg("dock"), super::Page::Dock);
+        assert_eq!(super::page_from_arg("addons"), super::Page::Addons);
+        assert_eq!(super::page_from_arg(""), super::Page::Look);
+    }
+
     #[test]
     fn extension_lists_are_normalized() {
         assert_eq!(super::normalize_exts("iso, .PSD ;; insv *.Mkv .iso"), ".iso;.psd;.insv;.mkv");
@@ -4219,6 +4250,34 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             sw("catch-explorer", p, s.catch_explorer_windows, |s, v| s.catch_explorer_windows = v),
         ),
     ];
+    // The one switch for the jobs that need administrator rights (off by default; crate::admin_helper): Windows asks once when it is
+    // turned on, and again when it is turned off (the helper and its task are removed then). Shown once a feature uses it
+    // (`admin_helper::OFFERED`), or in a debug build, or when it is on already.
+    if crate::admin_helper::OFFERED || cfg!(debug_assertions) || crate::admin_helper::ON.load(std::sync::atomic::Ordering::Relaxed) {
+        let on = crate::admin_helper::ON.load(std::sync::atomic::Ordering::Relaxed);
+        let busy = crate::admin_helper::busy();
+        let mut row = div().child(card(
+            p,
+            L::ShieldCheck,
+            t!("Yönetici izni gereken özellikler"),
+            Some(t!("Açınca Windows bir kez yönetici izni sorar; ondan sonra yönetici izni gereken özellikler sormadan çalışır. Kapalıyken rustyfiles hiçbir zaman yönetici izni istemez. Kapatınca yapılan her şey geri alınır.")),
+            switch("admin-helper", p, on, move |window, cx| {
+                if !crate::admin_helper::busy() {
+                    crate::admin_helper::toggle(!on, cx);
+                }
+                window.refresh();
+            }),
+        ));
+        // what the switch does today (one line more for each feature that starts using the helper)
+        row = row.child(
+            div().pl(px(56.)).pr_4().pb_2().text_xs().text_color(p.text_tertiary).child(t!("Şu an: sabit disklerde (HDD) Disk kullanımı, sürücünün dosya tablosunu okuyarak klasörleri tek tek gezmekten çok daha hızlı taranır.")),
+        );
+        let note = if busy { Some(t!("Windows'un izin penceresi bekleniyor…").into()) } else { crate::admin_helper::note() };
+        if let Some(n) = note {
+            row = row.child(div().pl(px(56.)).pr_4().pb_3().text_xs().text_color(p.text_tertiary).child(n));
+        }
+        out.push(row.into_any_element());
+    }
     // rustyfiles as the Windows shell from the next sign-in (experimental): the per-user Winlogon Shell value names the guard, which
     // gives Explorer back on its own when the shell cannot run (rf_win::shell_switch). Only an installed copy has the guard.
     if let Some(guard) = std::env::current_exe().ok().and_then(|e| rf_win::shell_switch::guard_next_to(&e)) {

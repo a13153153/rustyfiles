@@ -1,7 +1,12 @@
-// A JPEG's thumbnail from the average of each 8x8 block (its DC coefficient) alone: no inverse DCT, the AC coefficients
-// only skipped over. Baseline (SOF0/SOF1) Huffman files; the restart intervals (DRI), when the file has them, are decoded
-// on several threads, and those holding no row the thumbnail needs are not decoded at all.
-// Included by thumb_probe.rs.
+//! A JPEG's thumbnail from the average of each 8x8 block (its DC coefficient) alone: no inverse DCT, the AC coefficients only
+//! skipped over. Baseline (SOF0/SOF1, 8-bit) Huffman files in one interleaved scan, grey or YCbCr; the restart intervals (DRI),
+//! when the file has them, are decoded on several threads, and those holding no row the thumbnail needs are not decoded at all;
+//! a file without restart intervals is cut into pieces that threads decode from a guessed start (see `spec`).
+//!
+//! WHY (measured 2026-12-01 with `thumb_probe`, 256 px): 20-28 ms for a large JPEG where Windows' decode took 166-244 ms, and
+//! a folder of 40 big JPEGs in 0.57 s against 6.3 s. Everything else (progressive, arithmetic, CMYK, an RGB-coded file, 12-bit,
+//! odd sampling) answers `None` here and is left to the old path. The picture comes out at 1/8 of its size (the DC values), so
+//! it only serves a thumbnail that is at most that big (`decode` answers `None` for a bigger one).
 
 pub struct DcJpeg {
     /// RGB at one pixel per 8x8 block of the largest sampling (the picture at 1/8 of its size, or 1/16 with 2x2 sampling)
@@ -13,6 +18,25 @@ pub struct DcJpeg {
     pub oh: usize,
     pub segments_total: usize,
     pub segments_decoded: usize,
+}
+
+/// The thumbnail as RGB, `ow` x `oh`: each output row is one block row (`sample_row`), each output pixel the mean of the block columns
+/// it covers.
+pub fn to_rgb(d: &DcJpeg) -> (usize, usize, Vec<u8>) {
+    let (ow, oh) = (d.ow, d.oh);
+    let mut out = vec![0u8; ow * oh * 3];
+    for j in 0..oh {
+        let br = sample_row(j, oh, d.bh);
+        let row = &d.rgb[br * d.bw * 3..(br + 1) * d.bw * 3];
+        for i in 0..ow {
+            let (a, b) = (i * d.bw / ow, ((i + 1) * d.bw / ow).max(i * d.bw / ow + 1));
+            for c in 0..3 {
+                let sum: u32 = (a..b).map(|x| row[x * 3 + c] as u32).sum();
+                out[(j * ow + i) * 3 + c] = (sum / (b - a) as u32) as u8;
+            }
+        }
+    }
+    (ow, oh, out)
 }
 
 /// The block row output row `j` (of `oh`) is taken from.
@@ -39,12 +63,16 @@ fn ac_entry(consume: u32, adv: u32, extra: u32) -> u32 {
     (1 << 31) | consume | (adv << 5) | (extra << 12)
 }
 
-fn build(counts: &[u8], vals: &[u8]) -> Huff {
+fn build(counts: &[u8], vals: &[u8]) -> Option<Huff> {
     let mut h = Huff { lut: vec![0; 1 << LUT_BITS], aclut: vec![0; 1 << AC_BITS], maxcode: [-1; 18], valptr: [0; 17], mincode: [0; 17], vals: vals.to_vec() };
     let mut code: i32 = 0;
     let mut k: i32 = 0;
     for len in 1..=16usize {
         let n = counts[len - 1] as i32;
+        // more codes of this length than there are bit patterns: not a prefix code, and the tables below would be indexed past their end
+        if code + n > (1 << len) {
+            return None;
+        }
         if n > 0 {
             h.valptr[len] = k;
             h.mincode[len] = code;
@@ -81,7 +109,7 @@ fn build(counts: &[u8], vals: &[u8]) -> Huff {
         code <<= 1;
     }
     h.maxcode[17] = i32::MAX;
-    h
+    Some(h)
 }
 
 struct Bits<'a> {
@@ -143,7 +171,7 @@ impl<'a> Bits<'a> {
             let code = (self.buf >> (64 - len)) as i32;
             if code <= h.maxcode[len] {
                 self.consume(len as u32);
-                return h.vals[(h.valptr[len] + code - h.mincode[len]) as usize];
+                return h.vals.get((h.valptr[len] + code - h.mincode[len]) as usize).copied().unwrap_or(0);
             }
         }
         self.consume(16);
@@ -171,7 +199,13 @@ struct Comp {
     ac: usize,
 }
 
-pub fn decode(bytes: &[u8], size: u32, threads: usize, skip_rows: bool) -> Option<DcJpeg> {
+/// Decodes the picture's blocks for a thumbnail of `size` px (its longer side); `None` for a file this does not handle (see the
+/// module's notes) or one whose 1/8 picture is smaller than `size`. `prep` runs at the start of every thread this starts
+/// (the caller lowers their priority there).
+///
+/// A damaged file must not panic here: the release build aborts on a panic (`panic = "abort"`), so there is no `catch_unwind` to
+/// lean on. Every read of the file's bytes is checked, and a test feeds the decoder damaged files.
+pub fn decode(bytes: &[u8], size: u32, threads: usize, skip_rows: bool, prep: &(dyn Fn() + Sync)) -> Option<DcJpeg> {
     if !bytes.starts_with(&[0xFF, 0xD8]) {
         return None;
     }
@@ -193,47 +227,69 @@ pub fn decode(bytes: &[u8], size: u32, threads: usize, skip_rows: bool) -> Optio
             continue;
         }
         let len = u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]) as usize;
+        if len < 2 {
+            return None;
+        }
         let seg = bytes.get(i + 4..i + 2 + len)?;
         match m {
             0xDB => {
                 let mut j = 0;
                 while j < seg.len() {
                     let (pq, tq) = (seg[j] >> 4, (seg[j] & 15) as usize);
-                    let first = if pq == 0 { seg[j + 1] as i32 } else { u16::from_be_bytes([seg[j + 1], seg[j + 2]]) as i32 };
-                    qt[tq & 3][0] = first;
-                    j += 1 + if pq == 0 { 64 } else { 128 };
+                    if pq > 1 || tq > 3 {
+                        return None;
+                    }
+                    let t = seg.get(j + 1..j + 1 + if pq == 0 { 64 } else { 128 })?;
+                    qt[tq][0] = if pq == 0 { t[0] as i32 } else { u16::from_be_bytes([t[0], t[1]]) as i32 };
+                    j += 1 + t.len();
                 }
             }
             0xC4 => {
                 let mut j = 0;
                 while j < seg.len() {
                     let (tc, th) = (seg[j] >> 4, (seg[j] & 15) as usize);
-                    let counts = &seg[j + 1..j + 17];
+                    if tc > 1 || th > 3 {
+                        return None;
+                    }
+                    let counts = seg.get(j + 1..j + 17)?;
                     let total: usize = counts.iter().map(|&c| c as usize).sum();
-                    let vals = &seg[j + 17..j + 17 + total];
-                    let t = build(counts, vals);
-                    if tc == 0 { dc_tables[th & 3] = Some(t) } else { ac_tables[th & 3] = Some(t) }
+                    let vals = seg.get(j + 17..j + 17 + total)?;
+                    let t = build(counts, vals)?;
+                    if tc == 0 { dc_tables[th] = Some(t) } else { ac_tables[th] = Some(t) }
                     j += 17 + total;
                 }
             }
+            0xEE => {
+                // Adobe's marker: a transform of 0 on three components is RGB stored as it is, not YCbCr (four components, CMYK,
+                // are turned away below); this colour conversion would get its colours wrong.
+                if seg.starts_with(b"Adobe") && seg.len() >= 12 && seg[11] == 0 {
+                    return None;
+                }
+            }
             0xC0 | 0xC1 => {
+                if seg.len() < 6 || seg[0] != 8 || !comps.is_empty() {
+                    return None; // 12-bit samples, or a second frame header
+                }
                 h = u16::from_be_bytes([seg[1], seg[2]]) as usize;
                 w = u16::from_be_bytes([seg[3], seg[4]]) as usize;
                 let n = seg[5] as usize;
+                if n > 4 {
+                    return None;
+                }
                 for c in 0..n {
-                    let b = &seg[6 + c * 3..9 + c * 3];
+                    let b = seg.get(6 + c * 3..9 + c * 3)?;
                     comps.push((b[0], Comp { h: (b[1] >> 4) as usize, v: (b[1] & 15) as usize, q: b[2] as i32, dc: 0, ac: 0 }));
                 }
             }
             0xC2 | 0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => return None, // progressive, lossless, arithmetic
-            0xDD => dri = u16::from_be_bytes([seg[0], seg[1]]) as usize,
+            0xDD => dri = u16::from_be_bytes([*seg.first()?, *seg.get(1)?]) as usize,
             0xDA => {
-                let n = seg[0] as usize;
+                let n = *seg.first()? as usize;
                 if n != comps.len() {
                     return None; // not one interleaved scan
                 }
                 for c in 0..n {
-                    let (id, t) = (seg[1 + c * 2], seg[2 + c * 2]);
+                    let (id, t) = (*seg.get(1 + c * 2)?, *seg.get(2 + c * 2)?);
                     let comp = comps.iter_mut().find(|(cid, _)| *cid == id)?;
                     comp.1.dc = (t >> 4) as usize & 3;
                     comp.1.ac = (t & 15) as usize & 3;
@@ -248,6 +304,13 @@ pub fn decode(bytes: &[u8], size: u32, threads: usize, skip_rows: bool) -> Optio
     if w == 0 || h == 0 || !(comps.len() == 1 || comps.len() == 3) {
         return None;
     }
+    // a three-component file named R, G, B is not YCbCr
+    if comps.len() == 3 && comps[0].0 == b'R' && comps[1].0 == b'G' && comps[2].0 == b'B' {
+        return None;
+    }
+    if comps.iter().any(|(_, c)| c.h == 0 || c.v == 0 || c.h > 4 || c.v > 4) {
+        return None;
+    }
     let mut comps: Vec<Comp> = comps.into_iter().map(|(_, c)| c).collect();
     if comps.len() == 1 {
         comps[0].h = 1;
@@ -259,14 +322,24 @@ pub fn decode(bytes: &[u8], size: u32, threads: usize, skip_rows: bool) -> Optio
     let hmax = comps.iter().map(|c| c.h).max()?;
     let vmax = comps.iter().map(|c| c.v).max()?;
     let (mcux, mcuy) = (w.div_ceil(8 * hmax), h.div_ceil(8 * vmax));
+    // every component's sampling has to divide the largest one (4:4:4, 4:2:2, 4:2:0, 4:1:1, ...); and a picture so big that its
+    // coefficients would not fit in 16 MB (half a gigapixel) is left alone
+    if comps.iter().any(|c| hmax % c.h != 0 || vmax % c.v != 0) {
+        return None;
+    }
     let total = mcux * mcuy;
     let per_mcu: usize = comps.iter().map(|c| c.h * c.v).sum();
+    if total.checked_mul(per_mcu)? > 8 << 20 {
+        return None;
+    }
+    if (mcux * hmax).max(mcuy * vmax) < size as usize {
+        return None; // the 1/8 picture would be smaller than the thumbnail
+    }
     for c in &comps {
         dc_tables[c.dc].as_ref()?;
         ac_tables[c.ac].as_ref()?;
     }
 
-    let t_scan = std::time::Instant::now();
     // the restart intervals: where each begins in the entropy-coded data
     let data = &bytes[data_start..];
     let mut starts = vec![0usize];
@@ -310,13 +383,11 @@ pub fn decode(bytes: &[u8], size: u32, threads: usize, skip_rows: bool) -> Optio
     }
     let decoded = need.iter().filter(|&&n| n).count();
 
-    let scan_ms = t_scan.elapsed().as_secs_f64() * 1000.0;
-    let t_dec = std::time::Instant::now();
     let dcs: Vec<&Huff> = comps.iter().map(|c| dc_tables[c.dc].as_ref().unwrap()).collect();
     let acs: Vec<&Huff> = comps.iter().map(|c| ac_tables[c.ac].as_ref().unwrap()).collect();
     let slot_comp: Vec<usize> = comps.iter().enumerate().flat_map(|(ci, c)| std::iter::repeat_n(ci, c.h * c.v)).collect();
     let speculative = dri == 0 && threads > 1;
-    let mut out = if speculative { spec::decode(data, &slot_comp, &dcs, &acs, total * per_mcu, threads)? } else { vec![0i16; total * per_mcu] };
+    let mut out = if speculative { spec::decode(data, &slot_comp, &dcs, &acs, total * per_mcu, threads, prep)? } else { vec![0i16; total * per_mcu] };
     let decode_seg = |s: usize, dst: &mut [i16]| {
         let end = if s + 1 < starts.len() { starts[s + 1] } else { data.len() };
         let mut b = Bits { d: &data[starts[s]..end], pos: 0, buf: 0, n: 0 };
@@ -326,8 +397,8 @@ pub fn decode(bytes: &[u8], size: u32, threads: usize, skip_rows: bool) -> Optio
         for _ in 0..mcus {
             for (ci, c) in comps.iter().enumerate() {
                 for _ in 0..c.h * c.v {
-                    let s = b.decode(dcs[ci]) as u32;
-                    pred[ci] += b.receive_extend(s);
+                    let s = b.decode(dcs[ci]) as u32 & 15;
+                    pred[ci] = pred[ci].wrapping_add(b.receive_extend(s));
                     dst[o] = pred[ci] as i16;
                     o += 1;
                     let mut k = 1;
@@ -386,6 +457,7 @@ pub fn decode(bytes: &[u8], size: u32, threads: usize, skip_rows: bool) -> Optio
                 for group in chunks.chunks_mut(per) {
                     let decode_seg = &decode_seg;
                     sc.spawn(move || {
+                        prep();
                         for (s, dst) in group.iter_mut() {
                             decode_seg(*s, dst);
                         }
@@ -395,9 +467,6 @@ pub fn decode(bytes: &[u8], size: u32, threads: usize, skip_rows: bool) -> Optio
         }
     }
 
-    if std::env::var("PROBE_PHASES").is_ok() {
-        eprintln!("  scan {scan_ms:.1} ms, decode {:.1} ms ({threads} threads, {decoded}/{nseg} intervals)", t_dec.elapsed().as_secs_f64() * 1000.0);
-    }
     // blocks to an RGB picture at block resolution of the largest sampling
     let (bw, bh) = (mcux * hmax, mcuy * vmax);
     let mut rgb = vec![0u8; bw * bh * 3];
@@ -507,7 +576,7 @@ mod spec {
                 let code = (p >> (64 - len)) as i32;
                 if code <= h.maxcode[len] {
                     self.bit += len as u64;
-                    return h.vals[(h.valptr[len] + code - h.mincode[len]) as usize];
+                    return h.vals.get((h.valptr[len] + code - h.mincode[len]) as usize).copied().unwrap_or(0);
                 }
             }
             self.bit += 16;
@@ -553,24 +622,22 @@ mod spec {
         }
     }
 
-    pub fn decode(data: &[u8], slot_comp: &[usize], dcs: &[&Huff], acs: &[&Huff], blocks: usize, threads: usize) -> Option<Vec<i16>> {
-        let t0 = std::time::Instant::now();
+    pub fn decode(data: &[u8], slot_comp: &[usize], dcs: &[&Huff], acs: &[&Huff], blocks: usize, threads: usize, prep: &(dyn Fn() + Sync)) -> Option<Vec<i16>> {
         let d = unstuff(data);
         let bits = ((d.len() - PAD) * 8) as u64;
-        let unstuff_ms = t0.elapsed().as_secs_f64() * 1000.0;
         let per_mcu = slot_comp.len();
         let t = threads.max(1);
         let piece = bits.div_ceil(t as u64).div_ceil(8) * 8;
         let start = |i: usize| (i as u64 * piece).min(bits);
 
         // pass 1: each thread its own piece, from a guessed block start
-        let t1 = std::time::Instant::now();
         let mut own: Vec<(Vec<Rec>, u64, usize)> = Vec::new();
         std::thread::scope(|sc| {
             let hs: Vec<_> = (0..t)
                 .map(|i| {
                     let d = &d;
                     sc.spawn(move || {
+                        prep();
                         let (from, to) = (start(i), start(i + 1));
                         let mut r = Reader { d, bit: from };
                         let mut slot = 0usize;
@@ -588,16 +655,15 @@ mod spec {
                 .collect();
             own = hs.into_iter().map(|h| h.join().unwrap()).collect();
         });
-        let pass1_ms = t1.elapsed().as_secs_f64() * 1000.0;
 
         // pass 2: each thread carries on until it meets a block start a later thread noted (same position, same slot)
-        let t2 = std::time::Instant::now();
         let mut joins: Vec<(Vec<Rec>, Option<(usize, usize)>)> = Vec::new();
         std::thread::scope(|sc| {
             let hs: Vec<_> = (0..t)
                 .map(|i| {
                     let (d, own) = (&d, &own);
                     sc.spawn(move || {
+                        prep();
                         let (_, end, end_slot) = &own[i];
                         let mut r = Reader { d, bit: *end };
                         let mut slot = *end_slot;
@@ -635,14 +701,11 @@ mod spec {
                 .collect();
             joins = hs.into_iter().map(|h| h.join().unwrap()).collect();
         });
-        let pass2_ms = t2.elapsed().as_secs_f64() * 1000.0;
 
         // the chain: thread 0's blocks and its carry-on, then from where it joined the next, and so on
         let mut out = Vec::with_capacity(blocks);
         let mut pred = [0i32; 4];
         let (mut i, mut from) = (0usize, 0usize);
-        let mut hops = 0;
-        let mut ext_total = 0usize;
         loop {
             for rec in own[i].0[from..].iter().chain(joins[i].0.iter()) {
                 if out.len() == blocks {
@@ -653,23 +716,16 @@ mod spec {
                     return None;
                 }
                 let ci = slot_comp[slot];
-                pred[ci] += rec.diff as i32;
+                pred[ci] = pred[ci].wrapping_add(rec.diff as i32);
                 out.push(pred[ci] as i16);
             }
-            ext_total += joins[i].0.len();
             match joins[i].1 {
                 Some((k, j)) if out.len() < blocks => {
                     i = k;
                     from = j;
-                    hops += 1;
                 }
                 _ => break,
             }
-        }
-        if std::env::var("PROBE_PHASES").is_ok() {
-            eprintln!(
-                "  speculative: unstuff {unstuff_ms:.1} ms, pass 1 {pass1_ms:.1} ms, pass 2 {pass2_ms:.1} ms, {hops} joins, {ext_total} blocks decoded twice of {blocks}"
-            );
         }
         (out.len() == blocks).then_some(out)
     }

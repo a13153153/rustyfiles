@@ -134,18 +134,18 @@ fn rar_args(sources: &[PathBuf], dest: &Path, level: u32, password: Option<&str>
 /// Turkish message for a `Rar.exe` exit code.
 fn exit_message(code: i32) -> &'static str {
     match code {
-        2 => "RAR oluşturulamadı (ölümcül hata)",
-        3 => "RAR oluşturulamadı (CRC hatası)",
-        4 => "RAR arşivi kilitli",
-        5 => "RAR dosyasına yazılamadı (disk dolu olabilir)",
-        6 => "Kaynak dosya açılamadı",
-        7 => "RAR komut satırı hatası",
-        8 => "RAR için yeterli bellek yok",
-        9 => "RAR dosyası oluşturulamadı",
-        10 => "Eklenecek dosya bulunamadı",
-        11 => "RAR parolası yanlış",
-        255 => "İşlem kullanıcı tarafından durduruldu",
-        _ => "RAR oluşturulamadı",
+        2 => crate::tr::tr("RAR oluşturulamadı (ölümcül hata)"),
+        3 => crate::tr::tr("RAR oluşturulamadı (CRC hatası)"),
+        4 => crate::tr::tr("RAR arşivi kilitli"),
+        5 => crate::tr::tr("RAR dosyasına yazılamadı (disk dolu olabilir)"),
+        6 => crate::tr::tr("Kaynak dosya açılamadı"),
+        7 => crate::tr::tr("RAR komut satırı hatası"),
+        8 => crate::tr::tr("RAR için yeterli bellek yok"),
+        9 => crate::tr::tr("RAR dosyası oluşturulamadı"),
+        10 => crate::tr::tr("Eklenecek dosya bulunamadı"),
+        11 => crate::tr::tr("RAR parolası yanlış"),
+        255 => crate::tr::tr("İşlem kullanıcı tarafından durduruldu"),
+        _ => crate::tr::tr("RAR oluşturulamadı"),
     }
 }
 
@@ -161,7 +161,7 @@ pub fn compress_rar(
     progress: &mut dyn FnMut(Progress),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<CompressStats> {
-    let exe = rar_exe().context("WinRAR bulunamadı")?;
+    let exe = rar_exe().context(crate::tr::tr("WinRAR bulunamadı"))?;
     run_rar(&exe, sources, dest, level, password, progress, cancelled)
 }
 
@@ -175,7 +175,7 @@ fn run_rar(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<CompressStats> {
     if sources.is_empty() {
-        bail!("Eklenecek öğe yok");
+        bail!(crate::tr::tr("Eklenecek öğe yok"));
     }
     if dest.exists() {
         bail!("Dosya zaten var");
@@ -200,7 +200,7 @@ fn run_rar(
     cmd.creation_flags(CREATE_NO_WINDOW);
     let mut child = cmd
         .spawn()
-        .context("Rar.exe başlatılamadı")?;
+        .context(crate::tr::tr("Rar.exe başlatılamadı"))?;
     let status = loop {
         if cancelled() {
             let _ = child.kill();

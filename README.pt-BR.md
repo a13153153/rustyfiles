@@ -362,6 +362,8 @@ na sua própria versão. Apple silicon e Intel, com macOS 26 (Tahoe). Ele se atu
 
 ## Instalação
 
+> **Baixe o rustyfiles apenas pelas Releases deste repositório, [rustyfiles.com](https://rustyfiles.com), winget ou Scoop.** rustyfiles.org e outros sites parecidos não são nossos: rustyfiles.org distribui uma cópia com um minerador de criptomoedas oculto ([#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)).
+
 **Windows.** [Baixe rustyfiles-win-Setup.exe](https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-win-Setup.exe)
 (cerca de 50 MB) e abra-o. Se o Windows disser "O Windows protegeu o seu PC", clique em **Mais informações**, depois
 em **Executar assim mesmo**: o instalador ainda não tem assinatura de código, e cada versão é verificada no

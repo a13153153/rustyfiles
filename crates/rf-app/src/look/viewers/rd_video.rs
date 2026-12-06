@@ -70,6 +70,11 @@ impl RdVideo {
         let muted = s.muted || std::env::var_os("RUSTYFILES_MUTE").is_some();
         let opts = WindowOptions { background: [0.0, 0.0, 0.0, 1.0], audio: true, muted, volume: s.volume, looping: s.looping, autoplay: true, visible: true, ring: 6 };
         let win = VideoWindow::open(path, place, opts).map_err(|e| e.to_string())?;
+        // a file that plays without sound says why in the log (issue 660: silent on some headphones, nothing written down)
+        let st = win.state();
+        if !st.has_audio && !st.audio_note.is_empty() && st.audio_note != "no audio track" {
+            log::warn!("directlook: no sound for {}: {}", path.display(), st.audio_note);
+        }
         Ok(RdVideo { win: Some(win) })
     }
 

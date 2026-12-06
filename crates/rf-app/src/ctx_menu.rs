@@ -756,7 +756,7 @@ impl FolderView {
         let mp = cx.global::<crate::settings::Settings>().menu.clone();
         let mut v: Vec<Item> = Vec::new();
         v.push(Item::sub(t!("Sayfa düzeni"), icon(L::LayoutGrid), layout_items(me, mode, self.grid_style, cx)));
-        v.push(Item::sub(t!("Sırala"), icon(L::ArrowUpDown), sort_items(me, sort, self.sort_offers(cx))));
+        v.push(Item::sub(t!("Sırala"), icon(L::ArrowUpDown), sort_items(me, sort, self.sort_offers(cx), self.property_sort_items(me, cx))));
         let mut group_menu = group_items(me, group);
         group_menu.extend(self.property_group_items(me, cx));
         v.push(Item::sub(t!("Gruplandır"), icon(L::ListTree), group_menu));
@@ -896,14 +896,15 @@ fn layout_items(me: &Me, mode: ViewMode, style: crate::folder_view::GridStyle, c
     ]
 }
 
-fn sort_items(me: &Me, sort: rf_core::SortSpec, offers: crate::folder_view::sort_ext::SortOffers) -> Vec<Item> {
+fn sort_items(me: &Me, sort: rf_core::SortSpec, offers: crate::folder_view::sort_ext::SortOffers, props: (Vec<Item>, bool)) -> Vec<Item> {
+    let (prop_items, by_prop) = props;
     let by = |label: &str, k: SortKey| {
         Item::action(label.to_string(), MenuIcon::None, act(me, move |v, _, cx| {
             let mut s = v.sort;
             s.key = k;
             v.set_sort_spec(s, cx)
         }))
-        .checked(sort.key == k)
+        .checked(sort.key == k && !by_prop)
     };
     let dir_item = |label: &str, d: SortDir| {
         Item::action(label.to_string(), MenuIcon::None, act(me, move |v, _, cx| {
@@ -930,6 +931,8 @@ fn sort_items(me: &Me, sort: rf_core::SortSpec, offers: crate::folder_view::sort
     if offers.sync {
         v.push(by(t!("Eşitleme durumu"), SortKey::Sync));
     }
+    // properties (Date taken, the folder's property columns): in every layout, not only from a Details column's header
+    v.extend(prop_items);
     v.push(Item::Separator);
     v.push(dir_item(t!("Artan"), SortDir::Asc));
     v.push(dir_item(t!("Azalan"), SortDir::Desc));
@@ -1101,7 +1104,7 @@ impl FolderView {
                 // Files' layout: Sort ▸ / Group ▸, then the folder/file order; these apply to
                 // this folder only (each folder remembers its own) unless "sync" is on
                 let mut v = vec![
-                    Item::sub(t!("Sırala"), icon(L::ArrowUpDown), sort_items(&me, self.sort, self.sort_offers(cx))),
+                    Item::sub(t!("Sırala"), icon(L::ArrowUpDown), sort_items(&me, self.sort, self.sort_offers(cx), self.property_sort_items(&me, cx))),
                     Item::sub(t!("Gruplandır"), icon(L::ListTree), {
                         // (the chosen property columns follow the fixed keys; none chosen: nothing is added)
                         let mut g = group_items(&me, self.group);

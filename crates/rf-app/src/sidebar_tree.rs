@@ -535,6 +535,13 @@ impl SidebarTree {
         }
     }
 
+    /// Closes the tree's open folders on drive `letter` before it is ejected; their watchers go with them (issue 1212).
+    pub fn release_drive(&mut self, letter: char, cx: &mut Context<Self>) {
+        if self.model.collapse_drive(letter, self.now()) {
+            self.after_change(cx);
+        }
+    }
+
     /// Whether any folder of the tree is open.
     pub fn any_open(&self) -> bool {
         self.model.any_open()

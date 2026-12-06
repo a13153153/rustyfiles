@@ -231,6 +231,47 @@ impl TextView {
     }
 }
 
+/// The web links of a line, as byte ranges (discussion 1195: links in a text file can be clicked). Only `http://`, `https://` and
+/// `www.` are taken, so a text file cannot make a click start a program or open a local path. A link ends at white space, a quote
+/// or an angle bracket; full stops, commas and the like at its end are left out, and so is a closing bracket it did not open (a
+/// link written in brackets, as in "(see https://x.y/z)").
+fn links(line: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let lower = line.to_ascii_lowercase();
+    let mut at = 0;
+    while at < line.len() {
+        let next = ["https://", "http://", "www."].iter().filter_map(|m| lower[at..].find(m).map(|i| (at + i, m.len()))).min_by_key(|(i, _)| *i);
+        let Some((start, prefix)) = next else { break };
+        // "www." inside a word ("awww.") is not a link
+        if prefix == 4 && line[..start].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '/' || c == '.') {
+            at = start + prefix;
+            continue;
+        }
+        let mut end = line[start..].find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`')).map_or(line.len(), |i| start + i);
+        loop {
+            let tail = line[start..end].chars().next_back();
+            let opened = line[start..end].matches('(').count();
+            let closed = line[start..end].matches(')').count();
+            match tail {
+                Some('.' | ',' | ';' | ':' | '!' | '?') => end -= 1,
+                Some(')') if closed > opened => end -= 1,
+                Some(']' | '}') => end -= 1,
+                _ => break,
+            }
+        }
+        if end > start + prefix {
+            out.push(start..end);
+        }
+        at = end.max(start + prefix);
+    }
+    out
+}
+
+/// What a click on a link opens: `www.` gets its https.
+fn link_target(text: &str) -> String {
+    if text.len() >= 4 && text[..4].eq_ignore_ascii_case("www.") { format!("https://{text}") } else { text.to_string() }
+}
+
 /// Sekmeleri dört boşluğa açar; renk aralıklarını (özgün satırdaki bayt konumları) buna göre kaydırır.
 fn expand_tabs(line: &str, spans: &[(Range<usize>, u32)]) -> (String, Vec<(Range<usize>, u32)>) {
     if !line.contains('\t') {
@@ -264,7 +305,7 @@ impl Render for TextView {
         let digits = (file.line_count().max(1) as f64).log10().floor() as usize + 1;
         let gutter = px(font_size * 0.62 * digits.max(3) as f32 + 16.0);
         let spans = self.spans.clone();
-        let (text_c, num_c) = (p.text, p.text_tertiary);
+        let (text_c, num_c, link_c) = (p.text, p.text_tertiary, p.accent);
         // horizontal range without wrapping: the longest line seen × a monospace advance
         let char_w = font_size * 0.6;
         let total_w = self.cols.get() as f32 * char_w + f32::from(gutter) + 32.0;
@@ -308,15 +349,37 @@ impl Render for TextView {
                     }
                     let raw: Vec<(Range<usize>, u32)> = spans.read().as_ref().and_then(|s| s.get(i)).cloned().unwrap_or_default();
                     let (line, raw) = expand_tabs(&line, &raw);
-                    let highlights: Vec<(Range<usize>, HighlightStyle)> = raw
+                    let found = links(&line);
+                    // (a colour of the highlighter under a link gives way to the link's: the highlights must not overlap)
+                    let mut highlights: Vec<(Range<usize>, HighlightStyle)> = raw
                         .into_iter()
                         .filter(|(r, _)| r.end <= line.len() && line.is_char_boundary(r.start) && line.is_char_boundary(r.end))
+                        .filter(|(r, _)| !found.iter().any(|l| r.start < l.end && l.start < r.end))
                         .map(|(r, c)| (r, HighlightStyle { color: Some(rgb(c).into()), ..Default::default() }))
                         .collect();
+                    let underline = UnderlineStyle { thickness: px(1.), color: Some(link_c), wavy: false };
+                    highlights.extend(found.iter().map(|r| (r.clone(), HighlightStyle { color: Some(link_c), underline: Some(underline), ..Default::default() })));
+                    highlights.sort_by_key(|(r, _)| r.start);
                     if !wrap && line.len() > cols.get() {
                         cols.set(line.chars().count());
                     }
-                    let text = StyledText::new(line).with_highlights(highlights);
+                    let targets: Vec<String> = found.iter().map(|r| link_target(&line[r.clone()])).collect();
+                    let styled = StyledText::new(line).with_highlights(highlights);
+                    let text = if targets.is_empty() {
+                        styled.into_any_element()
+                    } else {
+                        InteractiveText::new(("look-text-line", i), styled)
+                            .on_click(found, move |k, _, _| {
+                                let Some(url) = targets.get(k).cloned() else { return };
+                                // (the shell may take a moment to start the browser: not on the interface thread)
+                                std::thread::spawn(move || {
+                                    if let Err(e) = rf_win::shell::open(Path::new(&url)) {
+                                        log::warn!("look: open link: {e:#}");
+                                    }
+                                });
+                            })
+                            .into_any_element()
+                    };
                     h_flex()
                         .w_full()
                         .items_start()
@@ -347,7 +410,20 @@ impl Render for TextView {
 
 #[cfg(test)]
 mod tests {
-    use super::expand_tabs;
+    use super::{expand_tabs, link_target, links};
+
+    #[test]
+    fn web_links_are_found_without_the_punctuation_around_them() {
+        let pick = |l: &str| links(l).into_iter().map(|r| l[r].to_string()).collect::<Vec<_>>();
+        assert_eq!(pick("see https://example.com/a?b=1."), ["https://example.com/a?b=1"]);
+        assert_eq!(pick("(docs at http://x.org/wiki/Foo_(bar)) and www.rust-lang.org, ok"), ["http://x.org/wiki/Foo_(bar)", "www.rust-lang.org"]);
+        assert_eq!(pick("<a href=\"https://e.com/x\">"), ["https://e.com/x"]);
+        assert_eq!(pick("HTTPS://UPPER.CASE/Path"), ["HTTPS://UPPER.CASE/Path"]);
+        assert!(pick("file:///C:/Windows/notepad.exe awww.x https:// ftp://a.b").is_empty());
+        assert_eq!(pick("ğüş https://ü.example/ş — next"), ["https://ü.example/ş"]);
+        assert_eq!(link_target("www.a.b"), "https://www.a.b");
+        assert_eq!(link_target("http://a.b"), "http://a.b");
+    }
 
     #[test]
     fn spans_follow_expanded_tabs() {

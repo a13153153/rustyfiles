@@ -87,16 +87,16 @@ impl Db {
     fn open(path: &Path) -> Result<Db> {
         let mut file = File::open(path)?;
         let mut h = [0u8; 100];
-        file.read_exact(&mut h).context("SQLite veritabanı okunamadı")?;
+        file.read_exact(&mut h).context(crate::tr::tr("SQLite veritabanı okunamadı"))?;
         if &h[..16] != b"SQLite format 3\0" {
-            bail!("SQLite veritabanı değil");
+            bail!(crate::tr::tr("SQLite veritabanı değil"));
         }
         let page_size = match u16::from_be_bytes([h[16], h[17]]) {
             1 => 65536,
             n => n as usize,
         };
         if page_size < 512 || !page_size.is_power_of_two() {
-            bail!("SQLite veritabanı okunamadı");
+            bail!(crate::tr::tr("SQLite veritabanı okunamadı"));
         }
         let len = file.metadata()?.len();
         Ok(Db { file, page_size, usable: page_size - h[20] as usize, encoding: u32::from_be_bytes([h[56], h[57], h[58], h[59]]), pages: (len / page_size as u64) as u32, budget: 20_000 })
@@ -105,7 +105,7 @@ impl Db {
     /// Page `n` (the first is 1).
     fn page(&mut self, n: u32) -> Result<Vec<u8>> {
         if n == 0 || n > self.pages || self.budget == 0 {
-            bail!("SQLite veritabanı okunamadı");
+            bail!(crate::tr::tr("SQLite veritabanı okunamadı"));
         }
         self.budget -= 1;
         let mut buf = vec![0u8; self.page_size];
@@ -133,9 +133,9 @@ impl Db {
             let k = m + (len - m) % (u - 4);
             if k <= x { k } else { m }
         };
-        let mut out = page.get(at..at + local).context("SQLite veritabanı okunamadı")?.to_vec();
+        let mut out = page.get(at..at + local).context(crate::tr::tr("SQLite veritabanı okunamadı"))?.to_vec();
         if local < len {
-            let mut next = u32::from_be_bytes(page.get(at + local..at + local + 4).context("SQLite veritabanı okunamadı")?.try_into()?);
+            let mut next = u32::from_be_bytes(page.get(at + local..at + local + 4).context(crate::tr::tr("SQLite veritabanı okunamadı"))?.try_into()?);
             while next != 0 && out.len() < len {
                 let p = self.page(next)?;
                 next = u32::from_be_bytes([p[0], p[1], p[2], p[3]]);
@@ -359,7 +359,7 @@ pub(super) fn minidump(path: &Path, tr: Tr) -> Result<String> {
     let mut head = vec![0u8; len.min(8 << 20) as usize];
     f.read_exact(&mut head)?;
     if !head.starts_with(b"MDMP") {
-        bail!("Bellek dökümü okunamadı");
+        bail!(crate::tr::tr("Bellek dökümü okunamadı"));
     }
     let read_at = |f: &mut File, at: u64, n: usize| -> Option<Vec<u8>> {
         if at.checked_add(n as u64)? > len {
@@ -470,20 +470,20 @@ fn prefetch_bytes(raw: Vec<u8>) -> Result<Vec<u8>> {
         return Ok(raw);
     }
     const XPRESS_HUFF: u16 = 4;
-    let size = u32le(&raw, 4).context("Prefetch dosyası okunamadı")?;
+    let size = u32le(&raw, 4).context(crate::tr::tr("Prefetch dosyası okunamadı"))?;
     if size > 64 << 20 {
-        bail!("Prefetch dosyası okunamadı");
+        bail!(crate::tr::tr("Prefetch dosyası okunamadı"));
     }
     let mut out = vec![0u8; size as usize];
     let (mut ws, mut frag, mut done) = (0u32, 0u32, 0u32);
     unsafe {
         if RtlGetCompressionWorkSpaceSize(XPRESS_HUFF, &mut ws, &mut frag) != 0 {
-            bail!("Prefetch dosyası açılamadı");
+            bail!(crate::tr::tr("Prefetch dosyası açılamadı"));
         }
         let mut workspace = vec![0u8; ws as usize];
         let st = RtlDecompressBufferEx(XPRESS_HUFF, out.as_mut_ptr(), size, raw[8..].as_ptr(), (raw.len() - 8) as u32, &mut done, workspace.as_mut_ptr().cast());
         if st != 0 {
-            bail!("Prefetch dosyası açılamadı");
+            bail!(crate::tr::tr("Prefetch dosyası açılamadı"));
         }
     }
     out.truncate(done as usize);
@@ -493,7 +493,7 @@ fn prefetch_bytes(raw: Vec<u8>) -> Result<Vec<u8>> {
 /// (program, run count, last runs as Unix ms, files it loaded) of a decompressed prefetch file.
 fn prefetch_parse(b: &[u8]) -> Result<(String, u32, Vec<i64>, Vec<String>)> {
     if b.get(4..8) != Some(b"SCCA") {
-        bail!("Prefetch dosyası okunamadı");
+        bail!(crate::tr::tr("Prefetch dosyası okunamadı"));
     }
     let version = u32le(b, 0).unwrap_or(0);
     let name = utf16le(b.get(16..76).unwrap_or(&[]));

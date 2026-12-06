@@ -14,6 +14,23 @@ pub const MAX_MB: u32 = 2048;
 /// What the setting's menu offers.
 pub const CHOICES_MB: [u32; 7] = [16, 32, 64, 128, 256, 512, 1024];
 
+/// The size limit of the thumbnail files on disk (`rf_win::thumb_disk`) when the user has not chosen one.
+pub const DISK_DEFAULT_MB: u32 = 512;
+pub const DISK_MIN_MB: u32 = 64;
+pub const DISK_MAX_MB: u32 = 8192;
+/// What the disk limit's menu offers.
+pub const DISK_CHOICES_MB: [u32; 6] = [128, 256, 512, 1024, 2048, 4096];
+
+/// The disk limit in megabytes: the setting, cut to the range, or the default.
+pub fn disk_limit_mb(setting: Option<u32>) -> u32 {
+    setting.map_or(DISK_DEFAULT_MB, |mb| mb.clamp(DISK_MIN_MB, DISK_MAX_MB))
+}
+
+/// What to store for a chosen disk limit: nothing for the default.
+pub fn disk_setting_for(mb: u32) -> Option<u32> {
+    (disk_limit_mb(Some(mb)) != DISK_DEFAULT_MB).then(|| disk_limit_mb(Some(mb)))
+}
+
 /// Minimum charge per tracked picture, so slots that are still pending or have failed are bounded
 /// too (a folder of 100 000 files must not track 100 000 free slots).
 pub const NOMINAL: usize = 16 * 1024;
@@ -65,6 +82,15 @@ pub fn eviction_victims(items: &[(u64, u64, usize)], total: usize, budget: usize
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_disk_limit_defaults_to_512_and_stores_nothing_for_the_default() {
+        assert_eq!(disk_limit_mb(None), 512);
+        assert_eq!(disk_limit_mb(Some(1)), DISK_MIN_MB);
+        assert_eq!(disk_limit_mb(Some(1_000_000)), DISK_MAX_MB);
+        assert_eq!(disk_setting_for(512), None);
+        assert_eq!(disk_setting_for(1024), Some(1024));
+    }
 
     #[test]
     fn the_setting_is_cut_to_the_range_and_nothing_means_the_old_budget() {

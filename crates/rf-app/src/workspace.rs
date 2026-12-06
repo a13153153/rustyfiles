@@ -770,6 +770,11 @@ pub fn route_ipc_shown(msg: String, cx: &mut App) -> bool {
         }
         None => {}
     }
+    // `rustyfiles --settings=<page>` while rustyfiles runs (the Dock's "Dock settings", its control centre)
+    if let Some(page) = msg.strip_prefix(crate::settings_view::OPEN_PAGE_PREFIX) {
+        crate::settings_view::open_page(crate::settings_view::page_from_arg(page.trim()), cx);
+        return show_settings(cx);
+    }
     if let Some(file) = msg.strip_prefix(SELECT_HERE_PREFIX) {
         if !select_in_open_folder(std::path::Path::new(file), cx) {
             return route_ipc_shown(format!("{SELECT_PREFIX}{file}"), cx);
@@ -2108,6 +2113,10 @@ impl Workspace {
             }
         }
         self.close_quick_look(cx);
+        // the sidebar's folder tree lets go of the drive's open folders too: their watchers kept it "in use" (issue 1212)
+        if let Some(tree) = self.side_tree.view() {
+            tree.update(cx, |t, cx| t.release_drive(letter, cx));
+        }
         self.preview.update(cx, |pv, cx| pv.release_drive(letter, cx));
         self.images.update(cx, |c, _| c.cancel_pending());
         if moved {
@@ -4840,7 +4849,7 @@ impl Workspace {
             .gap(if windows_theme { px(4.) } else { px(8.) })
             .items_center()
             .when(rail, |d| d.justify_center())
-            .rounded(theme::RADIUS_SM)
+            .rounded(if self.sidebar_lens { crate::glass::row_radius(32.) } else { theme::RADIUS_SM })
             .map(|d| if metrics { d.text_size(px(12.)) } else { d.text_sm() })
             // the sidebar's own text size (Settings > Appearance), as a share of the usual: 12 px with Explorer's measures, otherwise
             // `text_sm`'s 14 px on 20 px lines
@@ -5284,6 +5293,7 @@ impl Workspace {
             col = col.child(header(t!("Sürücüler")));
         }
         let space_numbers = cx.global::<crate::settings::Settings>().sidebar_drive_space;
+        let free_numbers = cx.global::<crate::settings::Settings>().sidebar_drive_free;
         for (i, d) in drives.into_iter().enumerate() {
             let loc = Location::Path(d.root.clone());
             let active = cur == loc;
@@ -5303,7 +5313,7 @@ impl Workspace {
                 v_flex()
                     .w_full()
                     .child(line)
-                    .child(div().mt(px(2.)).text_xs().text_color(p.text_tertiary).whitespace_nowrap().child(drive_space_text(d.total, d.free)))
+                    .child(div().mt(px(2.)).text_xs().text_color(p.text_tertiary).whitespace_nowrap().child(drive_space_text(d.total, d.free, free_numbers)))
                     .into_any_element()
             });
             col = col.child(self.sidebar_item(
@@ -6999,7 +7009,7 @@ impl Render for Workspace {
         let pane_shown = self.preview_open && self.compact.is_none() && room_for_preview && self.active_tab().read(cx).location().path().is_some();
         // the hosted preview handler is a separate window: hide it whenever something of ours
         // could be under it (pane closed, a dialog or the Status Center open, palette, bulk rename)
-        let overlay_open = crate::prompt::current(window, cx).is_some() || crate::conflict_dialog::current(window, cx).is_some() || self.ops.read(cx).open || self.palette.is_some() || self.bulk.is_some() || crate::organizer::is_open(window, cx) || crate::prop_chooser::is_open(window, cx);
+        let overlay_open = crate::prompt::current(window, cx).is_some() || crate::conflict_dialog::current(window, cx).is_some() || self.ops.read(cx).open || self.palette.is_some() || self.bulk.is_some() || crate::organizer::is_open(window, cx) || crate::prop_chooser::is_open(window, cx) || crate::torrent_choice::is_open(window, cx);
         let covered = !pane_shown || overlay_open || self.quick_look.is_some();
         self.preview.update(cx, |pv, _| pv.set_occluded(covered));
         // the window the shell engine's questions belong to (issue 187: they opened behind it)
@@ -7474,6 +7484,7 @@ impl Render for Workspace {
             .children(crate::fluent_menu::current(window, cx))
             .children(crate::prompt::current(window, cx))
             .children(crate::prop_chooser::overlay(window, cx))
+            .children(crate::torrent_choice::overlay(window, cx))
             .children(crate::conflict_dialog::current(window, cx))
             .children(crate::organizer::overlay(window, cx))
             .children(self.bulk.clone().map(|br| {
@@ -7727,7 +7738,11 @@ mod pane_tests {
 }
 
 /// A drive's used and total space as the sidebar says it under the drive's bar: "238 GB / 500 GB".
-fn drive_space_text(total: u64, free: u64) -> String {
+fn drive_space_text(total: u64, free: u64, free_of_total: bool) -> String {
+    if free_of_total {
+        // (worded as Home's drive cards word it)
+        return format!("{} {} / {}", rf_core::format::size(free), t!("boş"), rf_core::format::size(total));
+    }
     format!("{} / {}", rf_core::format::size(total.saturating_sub(free)), rf_core::format::size(total))
 }
 

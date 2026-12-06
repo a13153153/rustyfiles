@@ -54,6 +54,18 @@ pub fn set_topmost(hwnd: isize, on: bool) {
     }
 }
 
+/// Brings the window to the top of the ordinary (not topmost) windows without activating it: in and straight out of the topmost
+/// band, which Windows allows a process that does not have the foreground (a plain `HWND_TOP` from such a process leaves it where
+/// it was). Issue 1197: a preview opened without focus (the default since 1.0.8) stayed under the rustyfiles window that opened it,
+/// and a small one could not be seen at all.
+pub fn raise_without_focus(hwnd: isize) {
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    unsafe {
+        let _ = SetWindowPos(h(hwnd), Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+        let _ = SetWindowPos(h(hwnd), Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+    }
+}
+
 /// Pencereyi mantıksal dikdörtgene taşır (`scale`: pencerenin DPI ölçeği).
 pub fn set_rect(hwnd: isize, rect: [f32; 4], scale: f32) {
     let p = |v: f32| (v * scale).round() as i32;

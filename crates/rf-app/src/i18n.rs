@@ -215,6 +215,10 @@ thread_local! {
 
 /// Sets the UI language (resolving `System`) and the number-format words in rf-core.
 pub fn set(lang: Lang) {
+    // the shared crates' own texts (errors of file operations and archives) go through the same translations (issue 1225)
+    rf_core::tr::set_translator(t);
+    rf_win::tr::set_translator(t);
+    rf_archive::tr::set_translator(t);
     let l = lang.resolve();
     let code = match l {
         Lang::Tr | Lang::System => 0,

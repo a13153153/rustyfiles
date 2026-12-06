@@ -369,8 +369,10 @@ pub fn kind_color(cat: crate::icons::Category, dark: bool) -> Hsla {
         Document => 0x0A84FF,
         Spreadsheet => 0x30D158,
         Pdf => 0xFF453A,
-        Executable => 0x8E8E93,
-        Text => 0x8E8E93,
+        // (discussion 1218: in System32 every row was the same grey; a program and a text file get a colour of their own, and only
+        // what has no kind stays grey. Indigo is a hue no other kind uses; the slate blue of text stays calm, as text files are many)
+        Executable => 0x5E5CE6,
+        Text => 0x7D8FB3,
         Other => 0x8E8E93,
     };
     let mut h = hex(c);

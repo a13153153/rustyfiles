@@ -282,6 +282,18 @@ impl BinFollow {
                     if !changes.is_empty() {
                         cb(changes);
                     }
+                    // asked once more a little later. WHY (discussion 1203: emptied from the Dock, the Dock's bin showed empty and
+                    // the desktop's stayed full): the change in the folders comes while the shell is still busy emptying, so the
+                    // question gets no answer and the picture rightly stays as it was; nothing changes in the folders after that,
+                    // so nothing asked again
+                    let (st, vs, cb) = (st.clone(), vs.clone(), cb.clone());
+                    let _ = std::thread::Builder::new().name("rf-bin-recheck".into()).spawn(move || {
+                        std::thread::sleep(BIN_RECHECK);
+                        let changes = refresh(&st, vs.as_ref(), None);
+                        if !changes.is_empty() {
+                            cb(changes);
+                        }
+                    });
                 })
             })
             .sender();
@@ -299,6 +311,9 @@ impl BinFollow {
         }
     }
 }
+
+/// How long after a change in the bin's folders the bin is asked about once more (see `BinFollow::apply`).
+const BIN_RECHECK: Duration = Duration::from_secs(3);
 
 /// Watches one folder (150 ms debounce) and feeds the bursts to the model.
 fn watch_folder(state: &Arc<Mutex<State>>, folders: &Arc<dyn Folders>, cb: &Arc<dyn Fn(Vec<ItemChange>) + Send + Sync>, o: FolderOrigin) -> Option<DirWatch> {
@@ -661,6 +676,32 @@ mod tests {
         drop(di);
         let _ = std::fs::remove_dir_all(&first);
         let _ = std::fs::remove_dir_all(&later);
+    }
+
+    /// Discussion 1203: the shell is still busy when the folder changes and answers the old state; with no later change in the folder,
+    /// the bin is asked again a moment later and the picture follows.
+    #[test]
+    fn the_bin_is_asked_again_after_a_change_when_the_first_answer_was_the_old_state() {
+        let dir = temp("bin-recheck");
+        let dirs = Arc::new(Mutex::new(vec![dir.clone()]));
+        let (di, virt, _log) = bin_fixture(dirs, MemRegistry::new());
+        virt.full.store(true, Ordering::SeqCst);
+        di.refresh_virtuals();
+        assert_eq!(bin_full_now(&di), Some(true));
+        di.watch_recycle_bin();
+        // the bin is being emptied: the folder changes, but the shell still says "full"
+        std::fs::write(dir.join("$IXYZ.txt"), b"i").unwrap();
+        std::thread::sleep(Duration::from_millis(900));
+        assert_eq!(bin_full_now(&di), Some(true));
+        // done: the shell says "empty" now, and nothing in the folder changes any more
+        virt.full.store(false, Ordering::SeqCst);
+        let until = std::time::Instant::now() + BIN_RECHECK + Duration::from_secs(3);
+        while bin_full_now(&di) != Some(false) && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(bin_full_now(&di), Some(false), "asked again after the change");
+        drop(di);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

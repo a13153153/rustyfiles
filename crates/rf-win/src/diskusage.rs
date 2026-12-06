@@ -12,6 +12,11 @@
 //!
 //! Hard links are counted once per link (like the folder sizes); both the logical size and the
 //! size on disk (rounded up to the volume's clusters) are kept.
+//!
+//! On a hard disk the same tree can instead be built from the volume's NTFS file table
+//! ([`DiskTree::from_mft`], #1155): the table is one sequential read where the walk is millions of seeks. It needs administrator
+//! rights, so the table comes from the helper behind the administrator switch (`rf_elevate`); [`DiskScan::start_with`] takes
+//! that as a first try and falls back to the walk whenever it gives nothing.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,6 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use parking_lot::Mutex;
 use rf_core::attrs;
 
+use crate::mft::Table;
 use crate::search::for_each_raw;
 use crate::wide::from_wide;
 
@@ -153,7 +159,12 @@ impl DiskTree {
         let b = Build { next: &next, chunks: &chunks, cancel, progress, skipped: &skipped };
         pool().scope(|sc| walk(sc, &b, root.to_path_buf(), 0));
         let total = next.load(Ordering::Relaxed) as usize;
-        let mut chunks = chunks.into_inner();
+        DiskTree::assemble(root, total, chunks.into_inner(), skipped.load(Ordering::Relaxed), cancel.load(Ordering::Relaxed))
+    }
+
+    /// Lays the listed directories out as the arrays, whichever way they were found (the walk, the file table). `total` is the
+    /// number of ids reserved, the root's included.
+    fn assemble(root: &Path, total: usize, mut chunks: Vec<Chunk>, skipped: u32, cancelled: bool) -> DiskTree {
         chunks.sort_unstable_by_key(|c| c.base);
         let cluster = crate::foldersize::cluster_size(root);
         let dirs = 1 + chunks.iter().map(|c| c.flags.iter().filter(|&&f| f & DIR != 0).count()).sum::<usize>();
@@ -171,8 +182,8 @@ impl DiskTree {
             cluster,
             flags: vec![0; total],
             names: Vec::with_capacity(chunks.iter().map(|c| c.names.len()).sum()),
-            skipped: skipped.load(Ordering::Relaxed),
-            cancelled: cancel.load(Ordering::Relaxed),
+            skipped,
+            cancelled,
         };
         t.flags[0] = DIR;
         t.new_slot(0);
@@ -211,6 +222,90 @@ impl DiskTree {
             }
         }
         t
+    }
+
+    /// Builds the tree of `root` from a volume's file table instead of walking it (#1155). `root` lies on the volume the table is
+    /// of (`D:\\data` for the table of `D:`); a folder that is not in the table gives `None` and the caller walks.
+    ///
+    /// What the walk leaves out stays out: reparse points (neither counted nor followed), NTFS's own files, entries not in use.
+    /// An entry with hard links appears under each of its names, like the walk lists it. Ids are given breadth first, so a
+    /// folder's children are one run of ids and a parent's id is below its children's, as `assemble` needs.
+    ///
+    /// The same table would give the folder sizes column too: every folder's total is this tree's `size(id)` for that folder.
+    pub fn from_mft(root: &Path, table: &Table, cancel: &AtomicBool, progress: &Progress) -> Option<DiskTree> {
+        /// NTFS's own files are records 0..24; the root folder is record 5.
+        const FIRST_USER_RECORD: u32 = 24;
+        const ROOT_RECORD: u32 = 5;
+        let n = table.entries.len();
+        // (a table that stops before the root folder's record is not a volume's table)
+        if n <= ROOT_RECORD as usize {
+            return None;
+        }
+        let (starts, order) = table.children();
+        let kids = |rec: u32| -> &[u32] {
+            match (starts.get(rec as usize), starts.get(rec as usize + 1)) {
+                (Some(&a), Some(&b)) if a <= b && b as usize <= order.len() => &order[a as usize..b as usize],
+                _ => &[],
+            }
+        };
+        let counts = |l: &crate::mft::Link| -> Option<&crate::mft::Entry> {
+            let e = table.entries.get(l.record as usize)?;
+            (e.used() && l.record >= FIRST_USER_RECORD && e.attrs & attrs::REPARSE_POINT == 0 && !table.name(l).is_empty()).then_some(e)
+        };
+        // the folder `root` names: from the volume's root folder, one name at a time
+        let mut start = ROOT_RECORD;
+        for comp in root.components() {
+            let std::path::Component::Normal(name) = comp else { continue };
+            let want = name.to_string_lossy();
+            start = kids(start).iter().find_map(|&k| {
+                let l = &table.links[k as usize];
+                let e = counts(l)?;
+                (e.dir() && table.name(l).eq_ignore_ascii_case(&want)).then_some(l.record)
+            })?;
+        }
+        let mut seen = vec![false; n];
+        seen[start as usize] = true;
+        let mut queue: Vec<(u32, u32)> = vec![(start, 0)];
+        let mut chunks = Vec::new();
+        let mut next = 1u32;
+        let mut at = 0;
+        while at < queue.len() {
+            if at % 4096 == 0 && cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            let (rec, id) = queue[at];
+            at += 1;
+            let (mut names, mut lens, mut sizes, mut flags) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            for &k in kids(rec) {
+                let l = &table.links[k as usize];
+                let Some(e) = counts(l) else { continue };
+                // (a folder that is two folders' child is a damaged table: counted once, where it is met first)
+                if e.dir() && std::mem::replace(&mut seen[l.record as usize], true) {
+                    continue;
+                }
+                let name = table.name(l);
+                let cut = (0..=name.len().min(u16::MAX as usize)).rev().find(|&i| name.is_char_boundary(i)).unwrap_or(0);
+                if cut == 0 {
+                    continue;
+                }
+                if e.dir() {
+                    queue.push((l.record, next + flags.len() as u32));
+                }
+                lens.push(cut as u16);
+                names.extend_from_slice(&name.as_bytes()[..cut]);
+                sizes.push(if e.dir() { 0 } else { e.size });
+                flags.push(if e.dir() { DIR } else { 0 });
+            }
+            if lens.is_empty() {
+                continue;
+            }
+            let base = next;
+            next = next.checked_add(lens.len() as u32)?;
+            progress.entries.fetch_add(lens.len() as u64, Ordering::Relaxed);
+            progress.bytes.fetch_add(sizes.iter().sum::<u64>(), Ordering::Relaxed);
+            chunks.push(Chunk { base, parent: id, names, lens, sizes, flags });
+        }
+        Some(DiskTree::assemble(root, next as usize, chunks, 0, false))
     }
 
     fn new_slot(&mut self, i: u32) {
@@ -341,6 +436,40 @@ impl DiskTree {
     }
 }
 
+/// The drive letter of `root` when its volume's file table may be used for it: `D:` and `D:\\anything` (also `\\\\?\\D:`), a fixed
+/// local NTFS drive on a disk with a seek penalty (a spinning one: the table read wins there, #1155 measured 38 s against a walk
+/// that was not done after 21 minutes; on an SSD the walk is faster). Anything else, and a disk that cannot tell, walks.
+pub fn mft_volume(root: &Path) -> Option<char> {
+    let letter = drive_letter(root)?;
+    if crate::drives::kind_of(letter) != crate::drives::DriveKind::Fixed || !is_ntfs(letter) {
+        return None;
+    }
+    mft_pays_off(crate::drives::seek_penalty(Path::new(&format!("{letter}:\\")))).then_some(letter)
+}
+
+/// The capital drive letter a path starts with (`C:`, `c:\\x`, `\\\\?\\C:\\x`); `None` for a network path or a relative one.
+pub fn drive_letter(p: &Path) -> Option<char> {
+    let s = p.to_string_lossy();
+    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
+    let b = s.as_bytes();
+    (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b.len() == 2 || b[2] == b'\\' || b[2] == b'/')).then(|| (b[0] as char).to_ascii_uppercase())
+}
+
+/// Reading the file table beats the walk only on a spinning disk (`seek_penalty == Some(true)`); an SSD (`Some(false)`) walks faster
+/// and a disk that cannot be asked (`None`) stays on the path that always worked.
+pub fn mft_pays_off(seek_penalty: Option<bool>) -> bool {
+    seek_penalty == Some(true)
+}
+
+fn is_ntfs(letter: char) -> bool {
+    use windows::Win32::Storage::FileSystem::GetVolumeInformationW;
+    use windows::core::PCWSTR;
+    let w = crate::wide::wide(&format!("{letter}:\\"));
+    let mut fs = [0u16; 32];
+    unsafe { GetVolumeInformationW(PCWSTR(w.as_ptr()), None, None, None, None, Some(&mut fs)) }.is_ok()
+        && String::from_utf16_lossy(&fs[..fs.iter().position(|&c| c == 0).unwrap_or(0)]).eq_ignore_ascii_case("NTFS")
+}
+
 /// A walk running in the background. Dropping it (closing the tab) stops the walk.
 pub struct DiskScan {
     cancel: Arc<AtomicBool>,
@@ -350,10 +479,29 @@ pub struct DiskScan {
 
 impl DiskScan {
     pub fn start(root: PathBuf) -> DiskScan {
+        DiskScan::start_with(root, |_, _, _| None)
+    }
+
+    /// Like [`DiskScan::start`], but `fast` is tried first (the file table through the administrator helper): when it gives a tree
+    /// that is the result, and when it gives `None` or panics the folders are walked as ever. `fast` runs on the scan's own thread
+    /// and gets the same cancel flag and counters as the walk.
+    pub fn start_with(root: PathBuf, fast: impl FnOnce(&Path, &AtomicBool, &Progress) -> Option<DiskTree> + Send + 'static) -> DiskScan {
         let scan = DiskScan { cancel: Arc::default(), progress: Arc::default(), result: Arc::default() };
         let (cancel, progress, result) = (scan.cancel.clone(), scan.progress.clone(), scan.result.clone());
         let _ = std::thread::Builder::new().name("rf-diskusage".into()).spawn(move || {
-            let t = DiskTree::build(&root, &cancel, &progress);
+            let quick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fast(&root, &cancel, &progress))).unwrap_or_else(|_| {
+                log::warn!("disk usage: the file table path panicked, walking instead");
+                None
+            });
+            let t = match quick {
+                Some(t) => t,
+                None => {
+                    // (what the first try counted is not what the walk will)
+                    progress.entries.store(0, Ordering::Relaxed);
+                    progress.bytes.store(0, Ordering::Relaxed);
+                    DiskTree::build(&root, &cancel, &progress)
+                }
+            };
             *result.lock() = Some(t);
         });
         scan
@@ -470,5 +618,187 @@ mod tests {
         assert_eq!(scan.progress().0, 9);
         drop(scan);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    // ---- the file table path (#1155): trees from a table made by hand ----
+
+    use crate::mft::tests::{file_name_attr, make_record, non_resident_data, resident, std_info};
+    use crate::mft::{Record, fixup, parse_record};
+
+    fn rec(number: u64, dir: bool, attrs: u32, names: &[(u64, &str)], size: Option<u64>) -> Option<Record> {
+        let mut a: Vec<(u32, Vec<u8>)> = vec![(0x10, std_info(0, 0, attrs))];
+        for (parent, name) in names {
+            a.push((0x30, file_name_attr(*parent, name, 1)));
+        }
+        match size {
+            Some(s) if s < 400 => a.push((0x80, resident(&vec![1u8; s as usize], 0))),
+            Some(s) => a.push((0x80, non_resident_data(s, 0, &[]))),
+            None => {}
+        }
+        let mut r = make_record(if dir { 3 } else { 1 }, 0, &a);
+        assert!(fixup(&mut r, 512));
+        parse_record(&r, number)
+    }
+
+    /// D:\ { Docs { a.txt 300, b.bin 5000 (also Docs\b-link.bin), Deep { c.dat 20 } }, Empty {}, top.txt 100, Link (junction),
+    /// $MFT, gone.txt (not in use) }
+    fn table() -> Table {
+        let mut t = Table::default();
+        let all = [
+            rec(5, true, 0x10, &[(5, ".")], None),
+            rec(0, false, 0x6, &[(5, "$MFT")], Some(1 << 20)),
+            rec(30, true, 0x10, &[(5, "Docs")], None),
+            rec(31, false, 0x20, &[(30, "a.txt")], Some(300)),
+            rec(32, false, 0x20, &[(30, "b.bin"), (30, "b-link.bin")], Some(5000)),
+            rec(33, true, 0x10, &[(30, "Deep")], None),
+            rec(34, false, 0x20, &[(33, "c.dat")], Some(20)),
+            rec(35, true, 0x10, &[(5, "Empty")], None),
+            rec(36, false, 0x20, &[(5, "top.txt")], Some(100)),
+            rec(37, true, 0x410, &[(5, "Link")], None),
+            rec(38, false, 0x20, &[(37, "inside.txt")], Some(999)),
+        ];
+        for r in all.into_iter().flatten() {
+            t.add(r);
+        }
+        t
+    }
+
+    fn from_table(root: &str) -> Option<DiskTree> {
+        DiskTree::from_mft(Path::new(root), &table(), &AtomicBool::new(false), &Progress::default())
+    }
+
+    #[test]
+    fn a_tree_from_the_file_table_has_the_walks_totals() {
+        let progress = Progress::default();
+        let t = DiskTree::from_mft(Path::new(r"D:\"), &table(), &AtomicBool::new(false), &progress).unwrap();
+        // Docs, a.txt, b.bin, b-link.bin, Deep, c.dat, Empty, top.txt (the junction, its contents, $MFT and the unused record are out)
+        assert_eq!(t.len(), 9);
+        assert_eq!(progress.entries.load(Ordering::Relaxed), 8);
+        // (a hard linked file is counted once per name, as the walk lists it)
+        assert_eq!(t.size(0), 300 + 5000 + 5000 + 20 + 100);
+        assert_eq!(t.files(0), 5);
+        let docs = t.find(Path::new(r"D:\Docs")).unwrap();
+        assert_eq!(t.size(docs), 10_320);
+        assert_eq!(t.files(docs), 4);
+        let deep = t.find(Path::new(r"D:\docs\DEEP")).expect("names match without regard to case");
+        assert_eq!((t.size(deep), t.parent(deep), t.path(deep)), (20, Some(docs), PathBuf::from(r"D:\").join("Docs").join("Deep")));
+        let empty = t.find(Path::new(r"D:\Empty")).unwrap();
+        assert!(t.is_dir(empty) && t.children(empty).is_empty());
+        assert!(t.find(Path::new(r"D:\Link")).is_none() && t.find(Path::new(r"D:\$MFT")).is_none());
+        for i in 0..t.len() as u32 {
+            if t.is_dir(i) {
+                assert_eq!(t.children(i).map(|c| t.size(c)).sum::<u64>(), t.size(i));
+                assert_eq!(t.children(i).map(|c| t.allocated(c)).sum::<u64>(), t.allocated(i));
+            }
+            assert!(t.allocated(i) >= t.size(i));
+        }
+        let order: Vec<&str> = t.sorted_children(docs, Metric::Logical).into_iter().map(|c| t.name(c)).collect();
+        assert_eq!(order, ["b-link.bin", "b.bin", "a.txt", "Deep"]);
+        assert!(!t.cancelled() && t.skipped() == 0);
+    }
+
+    #[test]
+    fn a_subfolder_is_its_own_tree() {
+        let t = from_table(r"D:\Docs").unwrap();
+        assert_eq!(t.len(), 6);
+        assert_eq!(t.size(0), 10_320);
+        assert_eq!(t.root_path(), Path::new(r"D:\Docs"));
+        assert_eq!(t.path(t.find(Path::new(r"D:\Docs\Deep\c.dat")).unwrap()), PathBuf::from(r"D:\Docs\Deep\c.dat"));
+        // the form Windows paths come in from the address bar
+        assert_eq!(from_table(r"\\?\D:\Docs\Deep").unwrap().size(0), 20);
+    }
+
+    #[test]
+    fn a_folder_that_is_not_in_the_table_is_left_to_the_walk() {
+        assert!(from_table(r"D:\Nope").is_none());
+        assert!(from_table(r"D:\Docs\a.txt").is_none(), "a file is not a folder");
+        assert!(from_table(r"D:\Link").is_none(), "a junction is not followed");
+    }
+
+    #[test]
+    fn a_cancelled_read_of_the_table_gives_nothing() {
+        assert!(DiskTree::from_mft(Path::new(r"D:\"), &table(), &AtomicBool::new(true), &Progress::default()).is_none());
+    }
+
+    #[test]
+    fn a_damaged_table_cannot_loop_or_panic() {
+        // Docs claims to be inside Deep, which is inside Docs: neither is reachable from the root, and a folder listed under two
+        // parents is met once
+        let mut t = Table::default();
+        for r in [
+            rec(5, true, 0x10, &[(5, ".")], None),
+            rec(30, true, 0x10, &[(5, "A"), (31, "A-again")], None),
+            rec(31, true, 0x10, &[(30, "B"), (5, "B-again")], None),
+            rec(32, false, 0x20, &[(900_000, "orphan.txt")], Some(5)),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            t.add(r);
+        }
+        let tree = DiskTree::from_mft(Path::new(r"D:\"), &t, &AtomicBool::new(false), &Progress::default()).unwrap();
+        assert!(tree.len() <= 4 && tree.size(0) == 0);
+        // an empty table
+        let empty = DiskTree::from_mft(Path::new(r"D:\"), &Table::default(), &AtomicBool::new(false), &Progress::default());
+        assert!(empty.is_none_or(|t| t.is_empty()));
+    }
+
+    #[test]
+    fn a_scan_takes_the_fast_tree_and_falls_back_to_the_walk() {
+        let root = temp_tree("fast");
+        let wait = |scan: &DiskScan| {
+            for _ in 0..400 {
+                if let Some(t) = scan.take() {
+                    return t;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            panic!("scan did not finish");
+        };
+        // a fast path that has a tree: that is the result, the folders are not walked
+        let scan = DiskScan::start_with(root.clone(), |_, _, p| {
+            p.entries.store(7, Ordering::Relaxed);
+            from_table(r"D:\Docs")
+        });
+        let t = wait(&scan);
+        assert_eq!(t.size(0), 10_320);
+        assert_eq!(scan.progress().0, 7);
+        // gives nothing (no switch, no helper, an old helper, an error): the walk, with fresh counters
+        let scan = DiskScan::start_with(root.clone(), |_, _, p| {
+            p.entries.store(7, Ordering::Relaxed);
+            None
+        });
+        assert_eq!(wait(&scan).size(0), 6420);
+        assert_eq!(scan.progress().0, 9);
+        // panics: the same
+        let scan = DiskScan::start_with(root.clone(), |_, _, _| panic!("the helper's answer broke the reader"));
+        assert_eq!(wait(&scan).size(0), 6420);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_file_table_is_for_spinning_disks_only() {
+        assert!(mft_pays_off(Some(true)));
+        assert!(!mft_pays_off(Some(false)), "an SSD walks faster than it reads and builds");
+        assert!(!mft_pays_off(None), "a disk that cannot be asked keeps the walk");
+        for (p, l) in [
+            (r"C:\", Some('C')),
+            (r"c:\Users\x", Some('C')),
+            ("D:", Some('D')),
+            ("d:/x/y", Some('D')),
+            (r"\\?\E:\x", Some('E')),
+            (r"\\server\share\x", None),
+            (r"\\?\UNC\server\share", None),
+            ("relative\\x", None),
+            ("", None),
+            ("C", None),
+            ("CD:\\x", None),
+            (r"1:\x", None),
+            (r"C:x", None),
+        ] {
+            assert_eq!(drive_letter(Path::new(p)), l, "{p}");
+        }
+        // a path with no drive never qualifies, whatever the machine has
+        assert_eq!(mft_volume(Path::new(r"\\server\share\x")), None);
     }
 }

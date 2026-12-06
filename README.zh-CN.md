@@ -320,6 +320,8 @@ Dock、桌面、HyperSearch 和 DirectLook 目前仍仅在 Windows 上提供，H
 
 ## 安装
 
+> **请只从本仓库的 Releases、[rustyfiles.com](https://rustyfiles.com)、winget 或 Scoop 下载 rustyfiles。** rustyfiles.org 等相似网站与我们无关：rustyfiles.org 分发的是带有隐藏挖矿程序的副本（[#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)）。
+
 **Windows。** [下载 rustyfiles-win-Setup.exe](https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-win-Setup.exe)
 （约 50 MB），然后打开它。如果 Windows 提示“Windows 已保护你的电脑”，请点击 **更多信息**，再点击 **仍要运行**：安装程序尚未进行代码签名，
 且每个版本都会在 [VirusTotal](https://www.virustotal.com) 上扫描（报告链接位于其发布说明末尾）。

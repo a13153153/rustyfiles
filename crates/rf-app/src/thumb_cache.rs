@@ -1,18 +1,24 @@
 //! The settings block of the thumbnail cache and the glue between the caches and it.
 //!
 //! WHAT THE CACHE IS: `image_cache::ImageCache` keeps decoded thumbnails and per-file / per-type
-//! icons in MEMORY only (rustyfiles has no thumbnail files of its own), least recently used out
-//! first once a byte budget is passed. There can be several such caches (one per workspace window,
-//! the quick-search popup, the desktop view, the preview windows share one); each tells this module
-//! how much it holds through a pair of counters, so "how big is it now" is two atomic loads per
-//! cache: nothing is walked or read from a disk, and nothing waits.
+//! icons in MEMORY, least recently used out first once a byte budget is passed. There can be
+//! several such caches (one per workspace window, the quick-search popup, the desktop view, the
+//! preview windows share one); each tells this module how much it holds through a pair of
+//! counters, so "how big is it now" is two atomic loads per cache: nothing is walked or read from
+//! a disk, and nothing waits.
+//!
+//! THE DISK PART: finished thumbnails are also kept in files of rustyfiles' own under its data
+//! folder (`rf_win::thumb_disk`, written and read by the thumbnail workers, never on the interface
+//! thread), so that a folder opened again, or after a restart, reads its pictures instead of making
+//! them. This module only shows it: the switch, its limit, its size as the last background look found
+//! it, and the clear, which hands the deleting to a thread of its own.
 //!
 //! WHAT IT IS NOT: Windows' own thumbnail cache (the shell's database files in the user's Explorer folder) is
 //! asked for pictures through the shell like any program does; its database files are never opened,
-//! measured, emptied or deleted here. "Önbelleği temizle" empties the memory caches only; it
-//! touches no file.
+//! measured, emptied or deleted here. "Önbelleği temizle" empties the memory caches and our own
+//! thumbnail files; it touches nothing of Windows'.
 //!
-//! The limit is a setting (`thumb_cache_mb`, absent from the settings file while it is the default
+//! The memory limit is a setting (`thumb_cache_mb`, absent from the settings file while it is the default
 //! 64 MB), applied to each cache, so the total can be that much per cache that exists (the page
 //! says so, and shows how many caches it adds up). The rule that turns the setting into a budget,
 //! and which pictures go over it, is `rf_core::thumbcache`.
@@ -27,7 +33,7 @@ use rf_core::thumbcache;
 use crate::image_cache::ImageCache;
 use crate::select_box::{Choice, select_box};
 use crate::settings::Settings;
-use crate::settings_view::{button, card};
+use crate::settings_view::{button, card, switch};
 use crate::t;
 use crate::theme::Palette;
 
@@ -93,6 +99,8 @@ pub fn clear_all(cx: &mut App) -> Cleared {
         total.bytes += bytes;
     }
     cx.default_global::<Registry>().last_clear = Some(total);
+    // our own thumbnail files too (on a thread of its own: there can be tens of thousands)
+    rf_win::thumb_disk::clear_async(crate::settings::local_data_dir().map(|d| d.join("thumbcache")));
     total
 }
 
@@ -105,6 +113,9 @@ pub fn cards(p: &Palette, s: &Settings, cx: &App) -> Vec<AnyElement> {
         // (each window has its own cache with its own share of the limit: the sum can pass it)
         now = format!("{now} · {caches} {}", t!("önbellek toplamı"));
     }
+    if let Some((files, disk_bytes)) = rf_win::thumb_disk::usage().filter(|_| s.thumb_disk_cache) {
+        now = format!("{now}. {}: {} {} · {}", t!("Diskte"), files, t!("dosya"), rf_core::format::size(disk_bytes));
+    }
     if let Some(c) = cx.try_global::<Registry>().and_then(|r| r.last_clear) {
         now = format!("{now}. {}: {} {} · {}", t!("Son temizlik"), c.images, t!("görsel"), rf_core::format::size(c.bytes as u64));
     }
@@ -114,18 +125,50 @@ pub fn cards(p: &Palette, s: &Settings, cx: &App) -> Vec<AnyElement> {
         choices.push(current);
         choices.sort_unstable();
     }
+    let disk_on = s.thumb_disk_cache;
+    let disk_current = thumbcache::disk_limit_mb(s.thumb_disk_mb);
+    let mut disk_choices: Vec<u32> = thumbcache::DISK_CHOICES_MB.to_vec();
+    if !disk_choices.contains(&disk_current) {
+        disk_choices.push(disk_current);
+        disk_choices.sort_unstable();
+    }
     vec![
         card(
             p,
             L::Image,
             t!("Küçük resim önbelleği"),
-            Some(t!("Küçük resimler ve simgeler yalnızca bellekte tutulur; sınır her pencerenin kendi önbelleği içindir ve aşılınca en eskiden kullanılanlar atılır. Windows'un kendi küçük resim önbelleğine dokunulmaz.")),
+            Some(t!("Küçük resimler ve simgeler bellekte tutulur; sınır her pencerenin kendi önbelleği içindir ve aşılınca en eskiden kullanılanlar atılır. Windows'un kendi küçük resim önbelleğine dokunulmaz.")),
             select_box("thumb-limit", p, format!("{current} MB"), move |_| {
                 choices
                     .iter()
                     .map(|&mb| {
                         Choice::new(format!("{mb} MB"), mb == current, move |_, cx| {
                             crate::settings::update(cx, |s| s.thumb_cache_mb = thumbcache::setting_for(mb));
+                        })
+                    })
+                    .collect()
+            }),
+        ),
+        card(
+            p,
+            L::HardDrive,
+            t!("Küçük resimleri diske de kaydet"),
+            Some(t!("Hazırlanan küçük resimler rustyfiles'ın kendi klasörüne de yazılır; bir klasör ikinci kez açılınca ya da program yeniden başlayınca diskten okunur. Dosya değişince yeniden hazırlanır. Yalnızca hız farkı yaratır.")),
+            switch("thumb-disk", p, disk_on, move |_, cx| {
+                crate::settings::update(cx, |s| s.thumb_disk_cache = !disk_on);
+            }),
+        ),
+        card(
+            p,
+            L::HardDrive,
+            t!("Diskteki küçük resim sınırı"),
+            Some(t!("Aşılınca en eskiden kullanılan dosyalar silinir.")),
+            select_box("thumb-disk-limit", p, format!("{disk_current} MB"), move |_| {
+                disk_choices
+                    .iter()
+                    .map(|&mb| {
+                        Choice::new(format!("{mb} MB"), mb == disk_current, move |_, cx| {
+                            crate::settings::update(cx, |s| s.thumb_disk_mb = thumbcache::disk_setting_for(mb));
                         })
                     })
                     .collect()

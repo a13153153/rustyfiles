@@ -12,7 +12,7 @@
 //! window: no setting left out, none twice, every switch wired to its own field, the dependency on the dock.
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -234,6 +234,16 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("Yalnızca bir pencere Dock'un üstüne gelince gizle"),
             Some(t!("Otomatik gizleme açıkken Dock yalnızca bir pencere onun durduğu yere uzanınca saklanır; pencere küçültülünce, kapanınca ya da çekilince kendiliğinden geri gelir.")),
             Control::Switch(|s| s.dock_autohide_windows, |s, v| s.dock_autohide_windows = v),
+        ),
+        e(
+            "dock-autohide-delay",
+            "dock_autohide_delay",
+            General,
+            dock,
+            L::Timer,
+            t!("Gizlenmeden önce bekleme"),
+            Some(t!("Otomatik gizleme açıkken imleç Dock'tan ayrıldıktan sonra ne kadar beklenip saklanacağı.")),
+            Control::Pick(|s| s.dock_autohide_delay, |s, v| s.dock_autohide_delay = v, autohide_delay_choices),
         ),
         e(
             "dock-opaque",
@@ -553,6 +563,16 @@ pub(crate) fn entries() -> Vec<Entry> {
             Control::Switch(|s| s.dock_own_notifications, |s, v| s.dock_own_notifications = v),
         ),
         e(
+            "dock-battery-level",
+            "dock_battery_level",
+            Right,
+            dock,
+            L::BatteryMedium,
+            t!("Pil seviyesini göster"),
+            Some(t!("Pil düğmesi simgesinin altında yüzdeyi yazar; şarj olurken yeşil, pil azalınca turuncu, çok azalınca kırmızı olur. Yalnızca pili olan bilgisayarlarda görünür.")),
+            Control::Switch(|s| s.dock_battery_level, |s, v| s.dock_battery_level = v),
+        ),
+        e(
             "dock-clock-seconds",
             "dock_clock_seconds",
             Right,
@@ -641,11 +661,30 @@ fn row(p: &Palette, s: &Settings, e: &Entry, slider: Option<AnyElement>) -> AnyE
         .child(body)
         .when(state == RowState::Inert, |d| d.child(note_line(p, e.needs.reason(), false)))
         // under the one switch: what the risky parts do and how they end, then a part that could not start (the others go on)
+        // (the two long notes wait behind "How it works": always open, they made the first card three paragraphs long, the user,
+        // 2026-12-06. A part that could not start is always shown.)
         .when(e.field == "dock_enabled", |d| {
             let faults = if s.dock_enabled { parts::failure_lines(&parts_status::cached()) } else { Vec::new() };
-            d.child(note_line(p, parts::keyboard_warning(), false))
-                .child(note_line(p, parts::taskbar_warning(), false))
-                .children(faults.into_iter().map(|line| note_line(p, line, true)))
+            let open = HOW_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+            d.child(
+                h_flex()
+                    .id("dock-how")
+                    .ml(px(50.))
+                    .mb_3()
+                    .gap_1()
+                    .items_center()
+                    .text_xs()
+                    .text_color(p.accent)
+                    .cursor_pointer()
+                    .child(t!("Nasıl çalışır?"))
+                    .child(Icon::new(if open { L::ChevronUp } else { L::ChevronDown }).size(px(12.)))
+                    .on_click(|_, window, _| {
+                        HOW_OPEN.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
+                        window.refresh();
+                    }),
+            )
+            .when(open, |d| d.child(note_line(p, parts::keyboard_warning(), false)).child(note_line(p, parts::taskbar_warning(), false)))
+            .children(faults.into_iter().map(|line| note_line(p, line, true)))
         })
         .into_any_element()
 }
@@ -670,6 +709,9 @@ fn held_off_card(p: &Palette, s: &Settings) -> Option<AnyElement> {
 }
 
 /// A small line under a card's text (aligned with it: past the icon).
+/// Whether the Dock switch's "How it works" notes are open (closed at every start).
+static HOW_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn note_line(p: &Palette, text: impl Into<SharedString>, warning: bool) -> Div {
     div().pl(px(50.)).pr_4().pb_3().text_xs().text_color(if warning { p.danger } else { p.text_secondary }).child(text.into())
 }
@@ -681,6 +723,11 @@ fn apps_where_choices() -> Vec<(DockAppsWhere, String)> {
 fn search_choices() -> Vec<(crate::settings::DockSearch, String)> {
     use crate::settings::DockSearch;
     vec![(DockSearch::Field, t!("Arama kutusu").into()), (DockSearch::Icon, t!("Yalnızca simge").into()), (DockSearch::Hidden, t!("Gizle").into())]
+}
+
+/// In tenths of a second (`Settings::dock_autohide_delay`).
+fn autohide_delay_choices() -> Vec<(u8, String)> {
+    vec![(0, t!("Hemen").into()), (3, "300 ms".into()), (6, "600 ms".into()), (9, "900 ms".into()), (15, "1500 ms".into())]
 }
 
 fn preview_choices() -> Vec<(u8, String)> {
@@ -913,10 +960,10 @@ mod tests {
         assert_eq!(secs, Section::ALL.to_vec(), "an empty section would be a heading with nothing under it");
         // the sections hold what the page promises
         let ids = |sec: Section| g.iter().find(|(s, _)| *s == sec).map(|(_, v)| v.iter().map(|e| e.field).collect::<Vec<_>>()).unwrap();
-        assert_eq!(ids(Section::General), ["dock_enabled", "dock_reserve", "dock_position", "dock_size", "dock_side_tall", "dock_autohide", "dock_autohide_windows", "dock_opaque", "dock_adaptive_tone", "dock_performance", "dock_show_desktop", "dock_tray_compact", "dock_pins_left", "dock_labels", "dock_tray_two_rows", "dock_all_monitors", "dock_magnify", "dock_lively", "dock_lock_icons", "dock_corner_radius", "dock_preview_size", "dock_scroll_volume", "dock_start_grow"]);
+        assert_eq!(ids(Section::General), ["dock_enabled", "dock_reserve", "dock_position", "dock_size", "dock_side_tall", "dock_autohide", "dock_autohide_windows", "dock_autohide_delay", "dock_opaque", "dock_adaptive_tone", "dock_performance", "dock_show_desktop", "dock_tray_compact", "dock_pins_left", "dock_labels", "dock_tray_two_rows", "dock_all_monitors", "dock_magnify", "dock_lively", "dock_lock_icons", "dock_corner_radius", "dock_preview_size", "dock_scroll_volume", "dock_start_grow"]);
         assert_eq!(ids(Section::Left), ["dock_own_start", "dock_start_recommended", "dock_search", "dock_search_hypersearch", "dock_weather_city"]);
         assert_eq!(ids(Section::Middle), ["dock_hover_previews", "dock_app_menu", "dock_thin_when_maximized", "dock_apps_where", "dock_hide_places", "dock_running_divider", "dock_app_badges", "dock_ignored_apps"]);
-        assert_eq!(ids(Section::Right), ["dock_own_control_centre", "dock_own_calendar", "dock_own_notifications", "dock_clock_seconds"]);
+        assert_eq!(ids(Section::Right), ["dock_own_control_centre", "dock_own_calendar", "dock_own_notifications", "dock_battery_level", "dock_clock_seconds"]);
     }
 
     #[test]

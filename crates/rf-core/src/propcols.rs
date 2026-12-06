@@ -527,6 +527,44 @@ pub const COMMON: &[(Category, &[&str])] = &[
     (Category::Documents, &["System.Author", "System.Title", "System.Document.PageCount", "System.Document.WordCount"]),
 ];
 
+/// The kind of file an extension (without the dot, any case) is, for the properties offered with it.
+pub fn category_of_ext(ext: &str) -> Option<Category> {
+    let e = ext.to_ascii_lowercase();
+    let is = |list: &[&str]| list.contains(&e.as_str());
+    if is(&["jpg", "jpeg", "jpe", "png", "heic", "heif", "webp", "avif", "jxl", "tif", "tiff", "gif", "bmp", "dng", "cr2", "cr3", "nef", "arw", "orf", "rw2", "raf", "srw", "pef"]) {
+        Some(Category::Pictures)
+    } else if is(&["mp3", "flac", "m4a", "aac", "ogg", "oga", "opus", "wav", "wma", "aiff", "aif", "ape", "alac"]) {
+        Some(Category::Music)
+    } else if is(&["mp4", "m4v", "mkv", "mov", "avi", "wmv", "webm", "mts", "m2ts", "mpg", "mpeg", "3gp", "flv"]) {
+        Some(Category::Video)
+    } else if is(&["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf"]) {
+        Some(Category::Documents)
+    } else {
+        None
+    }
+}
+
+/// The kind of most of a folder's files: the one more than half of them are (folders and other files count against it).
+/// None for a mixed folder. A folder's own kind decides which properties its Sort and Group menus offer (Explorer's folder
+/// templates: a folder of photos sorts by Date taken, one of music by Artist).
+pub fn dominant_category<'a>(exts: impl IntoIterator<Item = Option<&'a str>>) -> Option<Category> {
+    let mut counts = [0usize; 4];
+    let mut total = 0usize;
+    for e in exts {
+        total += 1;
+        if let Some(c) = e.and_then(category_of_ext) {
+            counts[c as usize] += 1;
+        }
+    }
+    let (i, n) = counts.iter().copied().enumerate().max_by_key(|(_, n)| *n)?;
+    (n > 0 && n * 2 > total).then(|| [Category::Pictures, Category::Music, Category::Video, Category::Documents][i])
+}
+
+/// The properties offered first for a kind of file (`COMMON`).
+pub fn common_of(c: Category) -> &'static [&'static str] {
+    COMMON.iter().find(|(k, _)| *k == c).map_or(&[], |(_, list)| list)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChooserRow {
     /// A heading: a kind of file, or `None` for "all the other properties".
@@ -579,6 +617,22 @@ pub fn chooser_rows(all: &[(String, String)], query: &str) -> Vec<ChooserRow> {
 
 #[cfg(test)]
 mod tests {
+    use super::{Category, category_of_ext, common_of, dominant_category};
+
+    /// A folder's own kind (more than half its files) decides the properties its menus offer.
+    #[test]
+    fn a_folder_is_of_the_kind_most_of_its_files_are() {
+        assert_eq!(category_of_ext("JPG"), Some(Category::Pictures));
+        assert_eq!(category_of_ext("txt"), None);
+        let photos = [Some("jpg"), Some("jpg"), Some("png"), None, Some("txt")];
+        assert_eq!(dominant_category(photos), Some(Category::Pictures));
+        let mixed = [Some("jpg"), Some("mp3"), Some("mp4"), Some("pdf")];
+        assert_eq!(dominant_category(mixed), None);
+        assert_eq!(dominant_category([Some("mp3"), Some("flac")]), Some(Category::Music));
+        assert_eq!(dominant_category(std::iter::empty::<Option<&str>>()), None);
+        assert!(common_of(Category::Pictures).contains(&"System.Photo.DateTaken"));
+    }
+
     use super::*;
     use crate::entry::EntryKind;
 

@@ -28,6 +28,8 @@ pub struct Drive {
     /// A fixed disk on an outside bus (USB, FireWire, SD): an external hard disk or SSD. Windows calls it fixed, not removable, and
     /// File Explorer still offers to eject it (discussion 762: the eject button was missing for external hard disks).
     pub external: bool,
+    /// A removable drive with nothing in it (an empty slot of a card reader): Windows answers "the device is not ready".
+    pub no_media: bool,
 }
 
 impl Drive {
@@ -95,7 +97,9 @@ pub fn policy_hidden() -> u32 {
 /// can hide volumes in rustyfiles"). A hidden drive is only not LISTED: its address typed into the address bar opens it as before.
 /// It is also not asked for its name and its size, which is where a volume that cannot be read answers slowly or with an error.
 pub fn visible_drives() -> Vec<Drive> {
-    list_drives_except(hidden() | policy_hidden())
+    // empty slots of a card reader are left out, as File Explorer's "Hide empty drives" (on by default) does: a reader with an SD and
+    // a microSD slot showed an "E:" that could only say "the drive is not ready" beside the card in use (issue 1206)
+    list_drives_except(hidden() | policy_hidden()).into_iter().filter(|d| !d.no_media).collect()
 }
 
 /// Whether drive letter `letter` exists in the system at all right now (one call, nothing is read from the drive): a drive the user
@@ -144,7 +148,7 @@ fn list_drives_except(skip: u32) -> Vec<Drive> {
                 if kind == DriveKind::Network {
                     log::info!("drives: {letter}: did not answer in time (a network drive whose server is away?), listed without its name");
                 }
-                Drive { root: PathBuf::from(format!("{letter}:\\")), letter, label: String::new(), kind, total: 0, free: 0, fs: String::new(), external: false }
+                Drive { root: PathBuf::from(format!("{letter}:\\")), letter, label: String::new(), kind, total: 0, free: 0, fs: String::new(), external: false, no_media: false }
             })
         })
         .collect();
@@ -202,7 +206,7 @@ pub fn share_of(letter: char) -> Option<String> {
 /// How long the list waits for a network drive's name and size (`list_drives_except`).
 const NETWORK_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
 
-fn kind_of(letter: char) -> DriveKind {
+pub(crate) fn kind_of(letter: char) -> DriveKind {
     let w = wide(&format!("{letter}:\\"));
     match unsafe { GetDriveTypeW(PCWSTR(w.as_ptr())) } {
         2 => DriveKind::Removable,
@@ -252,7 +256,10 @@ fn volume_of(letter: char, kind: DriveKind) -> Drive {
     let w = wide(&root);
     let mut label = [0u16; 261];
     let mut fs = [0u16; 261];
-    let has_vol = unsafe { GetVolumeInformationW(PCWSTR(w.as_ptr()), Some(&mut label), None, None, None, Some(&mut fs)) }.is_ok();
+    let asked = unsafe { GetVolumeInformationW(PCWSTR(w.as_ptr()), Some(&mut label), None, None, None, Some(&mut fs)) };
+    let has_vol = asked.is_ok();
+    // (only "not ready" is an empty slot: a card that can't be read, unformatted say, is listed so that it can be formatted)
+    let no_media = kind == DriveKind::Removable && asked.is_err_and(|e| e.code() == windows::Win32::Foundation::ERROR_NOT_READY.to_hresult());
     let (mut free, mut total) = (0u64, 0u64);
     if has_vol {
         unsafe {
@@ -260,7 +267,7 @@ fn volume_of(letter: char, kind: DriveKind) -> Drive {
         }
     }
     let external = kind == DriveKind::Fixed && external_bus(letter);
-    Drive { root: PathBuf::from(root), letter, label: from_wide(&label), kind, total, free, fs: from_wide(&fs), external }
+    Drive { root: PathBuf::from(root), letter, label: from_wide(&label), kind, total, free, fs: from_wide(&fs), external, no_media }
 }
 
 /// Whether drive `letter`'s disk sits on an outside bus: USB (7), IEEE 1394 (4), SD (12) or MMC (13). One query of the volume,

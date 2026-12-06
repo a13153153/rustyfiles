@@ -107,8 +107,72 @@ pub fn records_recent(path: &Path) -> bool {
 }
 
 /// Opens a file with its default handler (same as double-click in Explorer).
+///
+/// A file whose type no program opens gets Windows' "Pick an app" chooser straight away ([`open_with`]), as File Explorer does,
+/// instead of the shell's "open" on it. That "open" goes through the fallback verb of unknown types (`HKCR\Unknown\shell\openas`),
+/// which other programs rewrite: 360 Total Security points it at its own program and renames its `DelegateExecute`, after which the
+/// chooser never appeared from rustyfiles while it still did from Explorer (issue 1147, found by the reporter).
 pub fn open(path: &Path) -> anyhow::Result<()> {
+    if no_app_opens(path) {
+        if UI_THREAD.with(|c| c.get()) {
+            // (the chooser is modal: never on the interface's thread)
+            let p = path.to_path_buf();
+            std::thread::spawn(move || {
+                if let Err(e) = open_with(&p) {
+                    log::warn!("open with: {e:#}");
+                }
+            });
+            return Ok(());
+        }
+        return open_with(path);
+    }
     exec(path, None, None)
+}
+
+/// Whether `path` is a file of a type Windows knows nothing about: no program name, no command line and no delegate for "open"
+/// (asked without Windows' fallback for unknown types), and no class of its own. Anything that is not a file (a folder, an
+/// address) keeps the shell's own "open".
+///
+/// WHY all of these: a program (`.exe`, `.bat`, `.cmd`, `.com`, `.scr`) has a command line ("%1") but no program name, a Store
+/// app's type has a name and a delegate but no command line, and a shortcut (`.lnk`), a Control Panel item (`.cpl`) and the like
+/// have none of the three but a class the shell opens them through. Asking for the program name alone took all of those for "no
+/// program", and double-clicking an .exe showed "Pick an app" (found in the 1.1.3 test package, before its release).
+fn no_app_opens(path: &Path) -> bool {
+    use windows::Win32::UI::Shell::{ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR, ASSOCSTR_COMMAND, ASSOCSTR_DELEGATEEXECUTE, ASSOCSTR_FRIENDLYAPPNAME, AssocQueryStringW};
+    if !path.is_file() {
+        return false;
+    }
+    let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_else(|| ".".to_string());
+    let ext_w = wide(&ext);
+    let has = |what: ASSOCSTR| {
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let hr = unsafe {
+            AssocQueryStringW(
+                ASSOCF_INIT_IGNOREUNKNOWN,
+                what,
+                PCWSTR(ext_w.as_ptr()),
+                windows::core::w!("open"),
+                Some(windows::core::PWSTR(buf.as_mut_ptr())),
+                &mut len,
+            )
+        };
+        hr.is_ok()
+    };
+    if has(ASSOCSTR_FRIENDLYAPPNAME) || has(ASSOCSTR_COMMAND) || has(ASSOCSTR_DELEGATEEXECUTE) {
+        return false;
+    }
+    !has_class(&ext)
+}
+
+/// Whether the extension `ext` (".lnk") names a class of its own (`HKEY_CLASSES_ROOT\.lnk` = "lnkfile").
+fn has_class(ext: &str) -> bool {
+    use windows::Win32::System::Registry::{HKEY_CLASSES_ROOT, RRF_RT_REG_SZ, RegGetValueW};
+    let key = wide(ext);
+    let mut buf = [0u16; 260];
+    let mut len = (buf.len() * 2) as u32;
+    let r = unsafe { RegGetValueW(HKEY_CLASSES_ROOT, PCWSTR(key.as_ptr()), PCWSTR::null(), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut len)) };
+    r.is_ok() && buf[0] != 0
 }
 
 /// Shows the shell's "Open with" chooser for `path`, and opens the file with the app picked there (with "Always" the app becomes the
@@ -407,6 +471,29 @@ pub fn open_with_dialog(owner: windows::Win32::Foundation::HWND, path: &Path) ->
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    /// Issue 1147: a type nothing opens is told from one a program (a Store app too) opens, without Windows' fallback.
+    #[test]
+    fn a_file_type_nothing_opens_is_told_apart() {
+        let dir = std::env::temp_dir().join(format!("rf-noapp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let unknown = dir.join("a.rfzzqq9");
+        let text = dir.join("a.txt");
+        std::fs::write(&unknown, b"x").unwrap();
+        std::fs::write(&text, b"x").unwrap();
+        assert!(super::no_app_opens(&unknown));
+        assert!(!super::no_app_opens(&text), "Notepad opens .txt on every Windows");
+        // a program runs itself and a shortcut opens its target: neither is a type nothing opens (the 1.1.3 test package showed
+        // "Pick an app" for an .exe)
+        for name in ["a.exe", "a.bat", "a.cmd", "a.lnk", "a.cpl"] {
+            let f = dir.join(name);
+            std::fs::write(&f, b"x").unwrap();
+            assert!(!super::no_app_opens(&f), "{name}");
+        }
+        assert!(!super::no_app_opens(&dir), "a folder is not a file");
+        assert!(!super::no_app_opens(Path::new("https://rustyfiles.com")), "an address is not a file");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// a private security report: an FTP address (which can hold a password) never goes to Windows' recent items.
     #[test]

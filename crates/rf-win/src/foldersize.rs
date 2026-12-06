@@ -412,7 +412,7 @@ pub fn folder_size(
     cancelled: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(&FolderSize),
 ) -> anyhow::Result<FolderSize> {
-    anyhow::ensure!(dir.is_dir(), "Klasör bulunamadı: {}", dir.display());
+    anyhow::ensure!(dir.is_dir(), crate::tr::tr("Klasör bulunamadı: {path}").replace("{path}", &dir.display().to_string()));
     // measure afresh (Properties / preview ask for the truth, the cache may be stale)
     shared_cache().invalidate(dir);
     let b = SizeBatch::start(vec![dir.to_path_buf()]);

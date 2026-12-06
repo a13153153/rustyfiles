@@ -556,6 +556,40 @@ fn icon_button(id: &'static str, icon: L, pal: Palette, k: f32) -> impl IntoElem
         .child(Icon::new(icon).size(px(STATUS_GLYPH * k)).text_color(pal.text().hsla()))
 }
 
+/// The battery button: its symbol alone, or (`dock_battery_level`) a smaller symbol over the percentage, both coloured when the
+/// battery charges or runs low (see `cc_model::battery_tone`). The same 32 px square either way, so the island keeps its width.
+fn battery_button(cx: &App, pal: Palette, k: f32) -> gpui::AnyElement {
+    let icon = super::sysstate::battery_icon(cx);
+    let level = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_battery_level);
+    let snap = cx.try_global::<super::sysstate::SysState>().map(|s| s.battery);
+    let Some(snap) = snap.filter(|_| level) else { return icon_button("dock-battery", icon, pal, k).into_any_element() };
+    let color: gpui::Hsla = match super::cc_model::battery_tone(&snap) {
+        super::cc_model::BatteryTone::Plain => pal.text().hsla(),
+        super::cc_model::BatteryTone::Charging => gpui::rgb(0x3fb950).into(),
+        super::cc_model::BatteryTone::Low => gpui::rgb(0xf0a030).into(),
+        super::cc_model::BatteryTone::Critical => gpui::rgb(0xf0504a).into(),
+    };
+    let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
+    let mut b = div()
+        .id("dock-battery")
+        .size(px(plan::BUTTON * k))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .rounded(px(8. * k))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(pressed))
+        .child(Icon::new(icon).size(px(14. * k)).text_color(color));
+    if let Some(p) = snap.percent {
+        b = b.child(
+            div().text_size(px(9. * k)).line_height(px(10. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(color).child(SharedString::from(format!("{p}%"))),
+        );
+    }
+    b.into_any_element()
+}
+
 /// The input language as the island reads it. `RUSTYFILES_DOCK_LANG=ENG` stands in for a second keyboard layout on a PC that has one,
 /// so that the button can be looked at there (a developer's switch: a click still asks the window in front, which then has nothing
 /// to switch to).
@@ -817,7 +851,7 @@ impl Render for RightIsland {
                     Status::Language => lang_button(&self.lang.code, pal, k),
                     Status::Network => icon_button("dock-network", network_icon, pal, k).into_any_element(),
                     Status::Volume => icon_button("dock-volume", volume_icon, pal, k).into_any_element(),
-                    Status::Battery => icon_button("dock-battery", super::sysstate::battery_icon(cx), pal, k).into_any_element(),
+                    Status::Battery => battery_button(cx, pal, k),
                 };
                 row = row.child(
                     div()

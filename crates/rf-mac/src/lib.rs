@@ -244,6 +244,25 @@ impl Folder {
     }
 }
 
+/// The shared crates' own texts (archive errors, file operations…) in the interface's language
+/// (issue 1225): `texts` maps each Turkish text to its translation, from the app's
+/// core-texts.json. Once, at start; without it they stay in Turkish.
+#[uniffi::export]
+pub fn set_core_texts(texts: std::collections::HashMap<String, String>) {
+    let map: std::collections::HashMap<&'static str, &'static str> =
+        texts.into_iter().map(|(k, v)| (&*Box::leak(k.into_boxed_str()), &*Box::leak(v.into_boxed_str()))).collect();
+    if CORE_TEXTS.set(map).is_ok() {
+        rf_core::tr::set_translator(core_text);
+        rf_archive::tr::set_translator(core_text);
+    }
+}
+
+static CORE_TEXTS: std::sync::OnceLock<std::collections::HashMap<&'static str, &'static str>> = std::sync::OnceLock::new();
+
+fn core_text(text: &'static str) -> &'static str {
+    CORE_TEXTS.get().and_then(|m| m.get(text).copied()).unwrap_or(text)
+}
+
 /// Which words the number and date formats use: English ("bytes", "2 h ago", decimal point)
 /// or Turkish ("bayt", "2 saat önce", decimal comma). Same switch as on Windows.
 #[uniffi::export]
@@ -514,6 +533,15 @@ fn flags(_: &fs::Metadata) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shared_crates_speak_the_interface_language() {
+        let t = "Klasör oluşturulamadı: {path}";
+        super::set_core_texts([(t.to_string(), "Could not create the folder: {path}".to_string())].into_iter().collect());
+        assert_eq!(rf_core::tr::tr(t), "Could not create the folder: {path}");
+        assert_eq!(rf_archive::tr::tr(t), "Could not create the folder: {path}");
+        assert_eq!(rf_core::tr::tr("başka bir metin"), "başka bir metin");
+    }
+
     use super::*;
 
     #[test]

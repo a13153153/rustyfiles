@@ -255,6 +255,18 @@ fn encode_png(b: Bgra, invert: bool) -> Option<Vec<u8>> {
     Some(out.into_inner())
 }
 
+/// The checker texture's tiles covering a picture shown at `shown` (width, height) px.
+fn checker_tiles(shown: (f32, f32), dark: bool) -> Vec<AnyElement> {
+    const TILE: f32 = 1024.;
+    let cols = (shown.0 / TILE).ceil().clamp(1., 64.) as u32;
+    let rows = (shown.1 / TILE).ceil().clamp(1., 64.) as u32;
+    let tex = checker(dark);
+    (0..rows)
+        .flat_map(|r| (0..cols).map(move |c| (r, c)))
+        .map(|(r, c)| gpui_kit::img(tex.clone()).absolute().left(px(c as f32 * TILE)).top(px(r as f32 * TILE)).w(px(TILE)).h(px(TILE)).into_any_element())
+        .collect()
+}
+
 /// Damalı zemin dokusu (bir kez üretilir; pencere iş parçacığında).
 fn checker(dark: bool) -> Arc<RenderImage> {
     thread_local! {
@@ -669,7 +681,9 @@ impl Render for ImageView {
                         .w(px(shown.0))
                         .h(px(shown.1))
                         .overflow_hidden()
-                        .child(gpui_kit::img(checker(!light)).w(px(1024.)).h(px(1024.))),
+                        // the 1024 px texture laid as tiles over the whole picture: placed once, a picture shown wider or taller than
+                        // 1024 px had no checks on its far part (a wide transparent SVG logo, 2026-12-06)
+                        .children(checker_tiles(shown, !light)),
                 );
             }
             root = root.child(gpui_kit::img(img_src).absolute().left(px(ox)).top(px(oy)).w(px(shown.0)).h(px(shown.1)).object_fit(ObjectFit::Fill));

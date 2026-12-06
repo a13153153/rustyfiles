@@ -8648,12 +8648,6 @@
   "en": "Clear cache"
  },
  {
-  "id": "9643a703",
-  "key": "Küçük resimler ve simgeler yalnızca bellekte tutulur; sınır her pencerenin kendi önbelleği içindir ve aşılınca en eskiden kullanılanlar atılır. Windows'un kendi küçük resim önbelleğine dokunulmaz.",
-  "tr": "Küçük resimler ve simgeler yalnızca bellekte tutulur; sınır her pencerenin kendi önbelleği içindir ve aşılınca en eskiden kullanılanlar atılır. Windows'un kendi küçük resim önbelleğine dokunulmaz.",
-  "en": "Thumbnails and icons are kept in memory only; the limit is for each window's own cache and when it is passed the least recently used go. Windows' own thumbnail cache is left alone."
- },
- {
   "id": "0a574c8d",
   "key": "önbellek toplamı",
   "tr": "önbellek toplamı",
@@ -15405,5 +15399,925 @@
   "key": "Açıkken kenar çubuğu dar bir simge şeridine dönüşür ve üstüne gelince açılır. Kenarını sürükleyerek de değiştirebilirsiniz.",
   "tr": "Açıkken kenar çubuğu dar bir simge şeridine dönüşür ve üstüne gelince açılır. Kenarını sürükleyerek de değiştirebilirsiniz.",
   "en": "When on, collapses the sidebar into a narrow icon rail that slides out on hover. You can also drag its edge to switch."
+ },
+ {
+  "id": "028972e9",
+  "key": "Sonraki sekme",
+  "tr": "Sonraki sekme",
+  "en": "Next tab"
+ },
+ {
+  "id": "ea7c5db9",
+  "key": "Önceki sekme",
+  "tr": "Önceki sekme",
+  "en": "Previous tab"
+ },
+ {
+  "id": "95ee9563",
+  "key": "Seçimi kaldır",
+  "tr": "Seçimi kaldır",
+  "en": "Select none"
+ },
+ {
+  "id": "6b77b711",
+  "key": "Yönetici izni gereken özellikler",
+  "tr": "Yönetici izni gereken özellikler",
+  "en": "Features that need administrator rights"
+ },
+ {
+  "id": "d013761e",
+  "key": "Açınca Windows bir kez yönetici izni sorar; ondan sonra yönetici izni gereken özellikler sormadan çalışır. Kapalıyken rustyfiles hiçbir zaman yönetici izni istemez. Kapatınca yapılan her şey geri alınır.",
+  "tr": "Açınca Windows bir kez yönetici izni sorar; ondan sonra yönetici izni gereken özellikler sormadan çalışır. Kapalıyken rustyfiles hiçbir zaman yönetici izni istemez. Kapatınca yapılan her şey geri alınır.",
+  "en": "Turning it on asks Windows for administrator rights once; from then on the features that need them work without asking. Off, rustyfiles never asks for administrator rights. Turning it off undoes everything it did."
+ },
+ {
+  "id": "feb20fe4",
+  "key": "Windows'un izin penceresi bekleniyor…",
+  "tr": "Windows'un izin penceresi bekleniyor…",
+  "en": "Waiting for Windows' permission window…"
+ },
+ {
+  "id": "ffcc7aea",
+  "key": "Hazır: yardımcı yönetici izniyle çalışıyor.",
+  "tr": "Hazır: yardımcı yönetici izniyle çalışıyor.",
+  "en": "Ready: the helper runs with administrator rights."
+ },
+ {
+  "id": "171eff62",
+  "key": "Bu hesap yönetici değil: yardımcı kuruldu ama yönetici izni olmadan çalışıyor.",
+  "tr": "Bu hesap yönetici değil: yardımcı kuruldu ama yönetici izni olmadan çalışıyor.",
+  "en": "This account is not an administrator: the helper is set up but runs without administrator rights."
+ },
+ {
+  "id": "c09f4ecd",
+  "key": "Windows izin vermedi; hiçbir şey değişmedi.",
+  "tr": "Windows izin vermedi; hiçbir şey değişmedi.",
+  "en": "Windows did not give the permission; nothing changed."
+ },
+ {
+  "id": "61a604df",
+  "key": "Yardımcı program uygulamanın yanında bulunamadı.",
+  "tr": "Yardımcı program uygulamanın yanında bulunamadı.",
+  "en": "The helper program was not found beside the app."
+ },
+ {
+  "id": "e200821d",
+  "key": "Yardımcı kurulamadı ya da kaldırılamadı.",
+  "tr": "Yardımcı kurulamadı ya da kaldırılamadı.",
+  "en": "The helper could not be set up or removed."
+ },
+ {
+  "id": "9e0e889d",
+  "key": "Yardımcı kuruldu ama ona ulaşılamadı.",
+  "tr": "Yardımcı kuruldu ama ona ulaşılamadı.",
+  "en": "The helper was set up but could not be reached."
+ },
+ {
+  "id": "ddc9d205",
+  "key": "Kapatıldı; yardımcı ve görevi kaldırıldı.",
+  "tr": "Kapatıldı; yardımcı ve görevi kaldırıldı.",
+  "en": "Turned off; the helper and its task were removed."
+ },
+ {
+  "id": "656d98f0",
+  "key": "Pil seviyesini göster",
+  "tr": "Pil seviyesini göster",
+  "en": "Show the battery level"
+ },
+ {
+  "id": "11cdbeac",
+  "key": "Pil düğmesi simgesinin altında yüzdeyi yazar; şarj olurken yeşil, pil azalınca turuncu, çok azalınca kırmızı olur. Yalnızca pili olan bilgisayarlarda görünür.",
+  "tr": "Pil düğmesi simgesinin altında yüzdeyi yazar; şarj olurken yeşil, pil azalınca turuncu, çok azalınca kırmızı olur. Yalnızca pili olan bilgisayarlarda görünür.",
+  "en": "The battery button shows the percentage under its symbol; it turns green while charging, orange when the battery runs low and red when it is nearly empty. Only on computers with a battery."
+ },
+ {
+  "id": "3f6e1382",
+  "key": "Nasıl çalışır?",
+  "tr": "Nasıl çalışır?",
+  "en": "How it works"
+ },
+ {
+  "id": "19024e22",
+  "key": "Desteklenmeyen arşiv türü",
+  "tr": "Desteklenmeyen arşiv türü",
+  "en": "Unsupported archive type"
+ },
+ {
+  "id": "f3c91379",
+  "key": "Arşiv güncellenemedi: {path}",
+  "tr": "Arşiv güncellenemedi: {path}",
+  "en": "Could not update the archive: {path}"
+ },
+ {
+  "id": "47363b7b",
+  "key": "Zip dosyası okunamadı",
+  "tr": "Zip dosyası okunamadı",
+  "en": "Could not read the zip file"
+ },
+ {
+  "id": "0527fe42",
+  "key": "Zip girdisi okunamadı",
+  "tr": "Zip girdisi okunamadı",
+  "en": "Could not read a zip entry"
+ },
+ {
+  "id": "4753bd27",
+  "key": "Zip girdi adı çözülemedi",
+  "tr": "Zip girdi adı çözülemedi",
+  "en": "Could not decode a zip entry name"
+ },
+ {
+  "id": "0375e8a4",
+  "key": "Zip girdisi kopyalanamadı",
+  "tr": "Zip girdisi kopyalanamadı",
+  "en": "Could not copy a zip entry"
+ },
+ {
+  "id": "e2abcf64",
+  "key": "7z oluşturulamadı",
+  "tr": "7z oluşturulamadı",
+  "en": "Could not create the 7z"
+ },
+ {
+  "id": "f843cfe3",
+  "key": "7z'ye yazılamadı: {name}",
+  "tr": "7z'ye yazılamadı: {name}",
+  "en": "Could not write to the 7z: {name}"
+ },
+ {
+  "id": "47704dc6",
+  "key": "Arşiv yazılamadı",
+  "tr": "Arşiv yazılamadı",
+  "en": "Could not write the archive"
+ },
+ {
+  "id": "9119e65d",
+  "key": "Tar okunamadı",
+  "tr": "Tar okunamadı",
+  "en": "Could not read the tar"
+ },
+ {
+  "id": "4b00c5ea",
+  "key": "Tar girdisi okunamadı",
+  "tr": "Tar girdisi okunamadı",
+  "en": "Could not read a tar entry"
+ },
+ {
+  "id": "50ba2341",
+  "key": "Tar bağlantısı okunamadı",
+  "tr": "Tar bağlantısı okunamadı",
+  "en": "Could not read a tar link",
+  "note": "a symbolic link stored inside a .tar archive"
+ },
+ {
+  "id": "457cd9e5",
+  "key": "Kopyalanamadı: {name}",
+  "tr": "Kopyalanamadı: {name}",
+  "en": "Could not copy: {name}"
+ },
+ {
+  "id": "558bdbf6",
+  "key": "Arşiv açılamadı: {path}",
+  "tr": "Arşiv açılamadı: {path}",
+  "en": "Could not open the archive: {path}"
+ },
+ {
+  "id": "daade3eb",
+  "key": "ISO okunamadı: {error}",
+  "tr": "ISO okunamadı: {error}",
+  "en": "Could not read the ISO: {error}"
+ },
+ {
+  "id": "17ea2b23",
+  "key": "ISO okunamadı (bozuk olabilir): {error}",
+  "tr": "ISO okunamadı (bozuk olabilir): {error}",
+  "en": "Could not read the ISO (it may be damaged): {error}"
+ },
+ {
+  "id": "8c77986b",
+  "key": "UDF okunamadı: {error}",
+  "tr": "UDF okunamadı: {error}",
+  "en": "Could not read the UDF: {error}"
+ },
+ {
+  "id": "fbea56bc",
+  "key": "ISO klasörü okunamadı: {error}",
+  "tr": "ISO klasörü okunamadı: {error}",
+  "en": "Could not read an ISO folder: {error}"
+ },
+ {
+  "id": "886184d8",
+  "key": "ISO dosyası açılamadı: {error}",
+  "tr": "ISO dosyası açılamadı: {error}",
+  "en": "Could not open a file in the ISO: {error}"
+ },
+ {
+  "id": "48f7c8fa",
+  "key": "Bu arşiv parolalı",
+  "tr": "Bu arşiv parolalı",
+  "en": "This archive is password protected"
+ },
+ {
+  "id": "3a403619",
+  "key": "Parola yanlış",
+  "tr": "Parola yanlış",
+  "en": "Wrong password"
+ },
+ {
+  "id": "a88071dc",
+  "key": "Arşiv girdisi bildirdiğinden çok daha büyük açılıyor; durduruldu",
+  "tr": "Arşiv girdisi bildirdiğinden çok daha büyük açılıyor; durduruldu",
+  "en": "An archive entry unpacks much larger than it declared; stopped"
+ },
+ {
+  "id": "eed0bb31",
+  "key": "Güvensiz arşiv girdisi (mutlak yol): {name}",
+  "tr": "Güvensiz arşiv girdisi (mutlak yol): {name}",
+  "en": "Unsafe archive entry (absolute path): {name}"
+ },
+ {
+  "id": "9f528adf",
+  "key": "Güvensiz arşiv girdisi (yol geçişi): {name}",
+  "tr": "Güvensiz arşiv girdisi (yol geçişi): {name}",
+  "en": "Unsafe archive entry (path traversal): {name}"
+ },
+ {
+  "id": "1224bf9d",
+  "key": "Güvensiz arşiv girdisi (geçersiz ad): {name}",
+  "tr": "Güvensiz arşiv girdisi (geçersiz ad): {name}",
+  "en": "Unsafe archive entry (invalid name): {name}"
+ },
+ {
+  "id": "5e9a504d",
+  "key": "Desteklenmeyen arşiv türü: {path}",
+  "tr": "Desteklenmeyen arşiv türü: {path}",
+  "en": "Unsupported archive type: {path}"
+ },
+ {
+  "id": "e2f4a442",
+  "key": "Tar arşivinde çok fazla girdi var",
+  "tr": "Tar arşivinde çok fazla girdi var",
+  "en": "The tar archive has too many entries"
+ },
+ {
+  "id": "68f93036",
+  "key": "Sıkıştırılmış dosya okunamadı",
+  "tr": "Sıkıştırılmış dosya okunamadı",
+  "en": "Could not read the compressed file"
+ },
+ {
+  "id": "5a60fee4",
+  "key": "7z arşivi okunamadı",
+  "tr": "7z arşivi okunamadı",
+  "en": "Could not read the 7z archive"
+ },
+ {
+  "id": "d991a806",
+  "key": "Klasör oluşturulamadı: {path}",
+  "tr": "Klasör oluşturulamadı: {path}",
+  "en": "Could not create the folder: {path}"
+ },
+ {
+  "id": "2ba21729",
+  "key": "Arşiv girdisi okunamadı: {display}",
+  "tr": "Arşiv girdisi okunamadı: {display}",
+  "en": "Could not read an archive entry: {display}"
+ },
+ {
+  "id": "e5e9a27a",
+  "key": "Dosya oluşturulamadı: {path}",
+  "tr": "Dosya oluşturulamadı: {path}",
+  "en": "Could not create the file: {path}"
+ },
+ {
+  "id": "bea95827",
+  "key": "Yazılamadı: {path}",
+  "tr": "Yazılamadı: {path}",
+  "en": "Could not write: {path}"
+ },
+ {
+  "id": "247c879a",
+  "key": "Arşiv girdisi okunamadı: {name}",
+  "tr": "Arşiv girdisi okunamadı: {name}",
+  "en": "Could not read an archive entry: {name}"
+ },
+ {
+  "id": "a35c2384",
+  "key": "Geçersiz dosya adı",
+  "tr": "Geçersiz dosya adı",
+  "en": "Invalid file name"
+ },
+ {
+  "id": "23ac61df",
+  "key": "Klasör okunamadı: {path}",
+  "tr": "Klasör okunamadı: {path}",
+  "en": "Could not read the folder: {path}"
+ },
+ {
+  "id": "d5a35361",
+  "key": "Kaynak bulunamadı: {path}",
+  "tr": "Kaynak bulunamadı: {path}",
+  "en": "Source not found: {path}"
+ },
+ {
+  "id": "fabe7fc8",
+  "key": "Geçersiz kaynak yolu",
+  "tr": "Geçersiz kaynak yolu",
+  "en": "Invalid source path"
+ },
+ {
+  "id": "fd546d4b",
+  "key": "Arşiv kaydedilemedi: {path}",
+  "tr": "Arşiv kaydedilemedi: {path}",
+  "en": "Could not save the archive: {path}"
+ },
+ {
+  "id": "0aac6bd8",
+  "key": "Dosya açılamadı: {path}",
+  "tr": "Dosya açılamadı: {path}",
+  "en": "Could not open the file: {path}"
+ },
+ {
+  "id": "26ed66aa",
+  "key": "Dosya açılamadı: {path}: {error}",
+  "tr": "Dosya açılamadı: {path}: {error}",
+  "en": "Could not open the file: {path}: {error}"
+ },
+ {
+  "id": "b6fffacb",
+  "key": "Okunamadı: {path}",
+  "tr": "Okunamadı: {path}",
+  "en": "Could not read: {path}"
+ },
+ {
+  "id": "bfb674cc",
+  "key": "Arşiv dosyası okunamadı: {error}",
+  "tr": "Arşiv dosyası okunamadı: {error}",
+  "en": "Could not read the archive file: {error}"
+ },
+ {
+  "id": "a36cca06",
+  "key": "Bu dosya bir arşiv değil ya da başı bozuk.",
+  "tr": "Bu dosya bir arşiv değil ya da başı bozuk.",
+  "en": "This file is not an archive, or its start is damaged."
+ },
+ {
+  "id": "2254923d",
+  "key": "Bu, RAR 1.3/1.4 biçiminde çok eski bir arşiv (1990'lar); rustyfiles bu biçimi açmıyor. WinRAR ya da 7-Zip açabilir.",
+  "tr": "Bu, RAR 1.3/1.4 biçiminde çok eski bir arşiv (1990'lar); rustyfiles bu biçimi açmıyor. WinRAR ya da 7-Zip açabilir.",
+  "en": "This is a very old archive in RAR 1.3/1.4 format (1990s); rustyfiles does not open this format. WinRAR or 7-Zip can."
+ },
+ {
+  "id": "7566df72",
+  "key": "Arşiv bozuk ya da yarım inmiş; yeniden indirmeyi deneyin. (Ayrıntı: {what})",
+  "tr": "Arşiv bozuk ya da yarım inmiş; yeniden indirmeyi deneyin. (Ayrıntı: {what})",
+  "en": "The archive is damaged or only partly downloaded; try downloading it again. (Detail: {what})"
+ },
+ {
+  "id": "f7fbbffd",
+  "key": "\"{name}\" bozuk çıktı (sağlama tutmuyor). Arşiv hasarlı olabilir; yeniden indirmeyi deneyin.",
+  "tr": "\"{name}\" bozuk çıktı (sağlama tutmuyor). Arşiv hasarlı olabilir; yeniden indirmeyi deneyin.",
+  "en": "\"{name}\" came out damaged (the checksum does not match). The archive may be damaged; try downloading it again."
+ },
+ {
+  "id": "ea155895",
+  "key": "Parola yanlış.",
+  "tr": "Parola yanlış.",
+  "en": "Wrong password."
+ },
+ {
+  "id": "ea06733d",
+  "key": "Bu arşiv RAR 1.5/2.0'ın eski şifrelemesini kullanıyor; rustyfiles bunu açmıyor. WinRAR ya da 7-Zip açabilir.",
+  "tr": "Bu arşiv RAR 1.5/2.0'ın eski şifrelemesini kullanıyor; rustyfiles bunu açmıyor. WinRAR ya da 7-Zip açabilir.",
+  "en": "This archive uses the old encryption of RAR 1.5/2.0; rustyfiles does not open it. WinRAR or 7-Zip can."
+ },
+ {
+  "id": "b5bb0e55",
+  "key": "Çok parçalı arşivin bir parçası eksik. Bütün parçaları (.part1.rar, .part2.rar… ya da .rar, .r00, .r01…) aynı klasöre koyup tekrar deneyin.",
+  "tr": "Çok parçalı arşivin bir parçası eksik. Bütün parçaları (.part1.rar, .part2.rar… ya da .rar, .r00, .r01…) aynı klasöre koyup tekrar deneyin.",
+  "en": "A part of the multi-part archive is missing. Put all the parts (.part1.rar, .part2.rar… or .rar, .r00, .r01…) in the same folder and try again."
+ },
+ {
+  "id": "37d4d119",
+  "key": "4 GB'tan büyük sözlük (RAR 7)",
+  "tr": "4 GB'tan büyük sözlük (RAR 7)",
+  "en": "a dictionary larger than 4 GB (RAR 7)"
+ },
+ {
+  "id": "1a6b2f9c",
+  "key": "bilinmeyen RAR sıkıştırma yöntemi",
+  "tr": "bilinmeyen RAR sıkıştırma yöntemi",
+  "en": "unknown RAR compression method"
+ },
+ {
+  "id": "d8cbc67a",
+  "key": "parçalara bölünmüş ZIP",
+  "tr": "parçalara bölünmüş ZIP",
+  "en": "a ZIP split into parts"
+ },
+ {
+  "id": "d582cb73",
+  "key": "ZIP sıkıştırma ya da şifreleme yöntemi (PKWARE güçlü şifreleme olabilir)",
+  "tr": "ZIP sıkıştırma ya da şifreleme yöntemi (PKWARE güçlü şifreleme olabilir)",
+  "en": "ZIP compression or encryption method (it may be PKWARE strong encryption)"
+ },
+ {
+  "id": "3f46d90e",
+  "key": "ZIP AES şifreleme gücü",
+  "tr": "ZIP AES şifreleme gücü",
+  "en": "ZIP AES encryption strength"
+ },
+ {
+  "id": "51297673",
+  "key": "şifreleme yöntemi",
+  "tr": "şifreleme yöntemi",
+  "en": "encryption method"
+ },
+ {
+  "id": "d626fba2",
+  "key": "boyutu kayıtlı olmayan dosyalar",
+  "tr": "boyutu kayıtlı olmayan dosyalar",
+  "en": "files with no recorded size"
+ },
+ {
+  "id": "17e94114",
+  "key": "bilinmeyen başlık türü",
+  "tr": "bilinmeyen başlık türü",
+  "en": "unknown header type"
+ },
+ {
+  "id": "a4fd5220",
+  "key": "7z sıkıştırma yöntemi ya da başlık biçimi",
+  "tr": "7z sıkıştırma yöntemi ya da başlık biçimi",
+  "en": "7z compression method or header format"
+ },
+ {
+  "id": "48ee42f2",
+  "key": "Bu arşiv henüz desteklenmeyen bir özellik kullanıyor: {feature}.",
+  "tr": "Bu arşiv henüz desteklenmeyen bir özellik kullanıyor: {feature}.",
+  "en": "This archive uses a feature that is not supported yet: {feature}."
+ },
+ {
+  "id": "417a6cc5",
+  "key": "Yazılamadı: {target}",
+  "tr": "Yazılamadı: {target}",
+  "en": "Could not write: {target}"
+ },
+ {
+  "id": "88814128",
+  "key": "RAR oluşturulamadı (ölümcül hata)",
+  "tr": "RAR oluşturulamadı (ölümcül hata)",
+  "en": "Could not create the RAR (fatal error)"
+ },
+ {
+  "id": "bc104c8d",
+  "key": "RAR oluşturulamadı (CRC hatası)",
+  "tr": "RAR oluşturulamadı (CRC hatası)",
+  "en": "Could not create the RAR (CRC error)"
+ },
+ {
+  "id": "9a928293",
+  "key": "RAR arşivi kilitli",
+  "tr": "RAR arşivi kilitli",
+  "en": "The RAR archive is locked",
+  "note": "WinRAR's 'lock archive' state: the archive can't be changed"
+ },
+ {
+  "id": "20fa783a",
+  "key": "RAR dosyasına yazılamadı (disk dolu olabilir)",
+  "tr": "RAR dosyasına yazılamadı (disk dolu olabilir)",
+  "en": "Could not write to the RAR file (the disk may be full)"
+ },
+ {
+  "id": "c466d864",
+  "key": "Kaynak dosya açılamadı",
+  "tr": "Kaynak dosya açılamadı",
+  "en": "Could not open the source file"
+ },
+ {
+  "id": "cc621978",
+  "key": "RAR komut satırı hatası",
+  "tr": "RAR komut satırı hatası",
+  "en": "RAR command line error"
+ },
+ {
+  "id": "cbd448f2",
+  "key": "RAR için yeterli bellek yok",
+  "tr": "RAR için yeterli bellek yok",
+  "en": "Not enough memory for RAR"
+ },
+ {
+  "id": "3b8a3ba0",
+  "key": "RAR dosyası oluşturulamadı",
+  "tr": "RAR dosyası oluşturulamadı",
+  "en": "Could not create the RAR file"
+ },
+ {
+  "id": "6d4cbbc4",
+  "key": "Eklenecek dosya bulunamadı",
+  "tr": "Eklenecek dosya bulunamadı",
+  "en": "No file to add was found"
+ },
+ {
+  "id": "c99d7e14",
+  "key": "RAR parolası yanlış",
+  "tr": "RAR parolası yanlış",
+  "en": "Wrong RAR password"
+ },
+ {
+  "id": "c54ff84b",
+  "key": "İşlem kullanıcı tarafından durduruldu",
+  "tr": "İşlem kullanıcı tarafından durduruldu",
+  "en": "The operation was stopped by the user"
+ },
+ {
+  "id": "df4aa3ea",
+  "key": "RAR oluşturulamadı",
+  "tr": "RAR oluşturulamadı",
+  "en": "Could not create the RAR"
+ },
+ {
+  "id": "87875946",
+  "key": "WinRAR bulunamadı",
+  "tr": "WinRAR bulunamadı",
+  "en": "WinRAR was not found"
+ },
+ {
+  "id": "b8f7fe07",
+  "key": "Rar.exe başlatılamadı",
+  "tr": "Rar.exe başlatılamadı",
+  "en": "Could not start Rar.exe"
+ },
+ {
+  "id": "c3f10403",
+  "key": "Dosya okunamadı: {path}",
+  "tr": "Dosya okunamadı: {path}",
+  "en": "Could not read the file: {path}"
+ },
+ {
+  "id": "37c381b2",
+  "key": "Oluşturulamadı: {path}",
+  "tr": "Oluşturulamadı: {path}",
+  "en": "Could not create: {path}"
+ },
+ {
+  "id": "ff9f9c69",
+  "key": "Arama: {query}",
+  "tr": "Arama: {query}",
+  "en": "Search: {query}",
+  "note": "tab title of a search; {query} is what was searched for"
+ },
+ {
+  "id": "0794fdf3",
+  "key": "Disk kullanımı — {name}",
+  "tr": "Disk kullanımı — {name}",
+  "en": "Disk usage — {name}"
+ },
+ {
+  "id": "28ff21f5",
+  "key": "Geri Dönüşüm Kutusu zamanında yanıt vermedi",
+  "tr": "Geri Dönüşüm Kutusu zamanında yanıt vermedi",
+  "en": "The Recycle Bin did not answer in time"
+ },
+ {
+  "id": "c964d42a",
+  "key": "Geçersiz düzenli ifade: {error}",
+  "tr": "Geçersiz düzenli ifade: {error}",
+  "en": "Invalid regular expression: {error}"
+ },
+ {
+  "id": "aa1c0e37",
+  "key": "geçersiz ad",
+  "tr": "geçersiz ad",
+  "en": "invalid name"
+ },
+ {
+  "id": "01bb3750",
+  "key": "Klasör bulunamadı: {path}",
+  "tr": "Klasör bulunamadı: {path}",
+  "en": "Folder not found: {path}"
+ },
+ {
+  "id": "32543e58",
+  "key": "geçersiz FTP adresi",
+  "tr": "geçersiz FTP adresi",
+  "en": "invalid FTP address"
+ },
+ {
+  "id": "2f9e2633",
+  "key": "FTP silme",
+  "tr": "FTP silme",
+  "en": "FTP delete",
+  "note": "name of a failed FTP operation, shown before its error"
+ },
+ {
+  "id": "06596082",
+  "key": "FTP silme: klasörler çok derin",
+  "tr": "FTP silme: klasörler çok derin",
+  "en": "FTP delete: folders are too deep"
+ },
+ {
+  "id": "330aaf4e",
+  "key": "FTP yeniden adlandırma",
+  "tr": "FTP yeniden adlandırma",
+  "en": "FTP rename",
+  "note": "name of a failed FTP operation, shown before its error"
+ },
+ {
+  "id": "4277b3fc",
+  "key": "FTP klasör oluşturma",
+  "tr": "FTP klasör oluşturma",
+  "en": "FTP create folder",
+  "note": "name of a failed FTP operation, shown before its error"
+ },
+ {
+  "id": "b26902c5",
+  "key": "FTP indirme",
+  "tr": "FTP indirme",
+  "en": "FTP download",
+  "note": "name of a failed FTP operation, shown before its error"
+ },
+ {
+  "id": "d70b7824",
+  "key": "FTP indirme: klasörler çok derin",
+  "tr": "FTP indirme: klasörler çok derin",
+  "en": "FTP download: folders are too deep"
+ },
+ {
+  "id": "75c5dcae",
+  "key": "dosya adı yok",
+  "tr": "dosya adı yok",
+  "en": "no file name"
+ },
+ {
+  "id": "097a274f",
+  "key": "FTP listeleme: {error}",
+  "tr": "FTP listeleme: {error}",
+  "en": "FTP listing: {error}"
+ },
+ {
+  "id": "c86ee39b",
+  "key": "FTP yükleme: {error}",
+  "tr": "FTP yükleme: {error}",
+  "en": "FTP upload: {error}"
+ },
+ {
+  "id": "083cf7a7",
+  "key": "git config çıktısı anlaşılamadı",
+  "tr": "git config çıktısı anlaşılamadı",
+  "en": "couldn't understand the output of git config"
+ },
+ {
+  "id": "d276306e",
+  "key": "Depo ayarlarındaki bir süzgeç güvenle kapatılamıyor: {name}",
+  "tr": "Depo ayarlarındaki bir süzgeç güvenle kapatılamıyor: {name}",
+  "en": "A filter in the repository settings can't be switched off safely: {name}"
+ },
+ {
+  "id": "3ea17b1e",
+  "key": "git config başarısız: {error}",
+  "tr": "git config başarısız: {error}",
+  "en": "git config failed: {error}"
+ },
+ {
+  "id": "ee945377",
+  "key": "git config çıktısı eksik",
+  "tr": "git config çıktısı eksik",
+  "en": "the output of git config is incomplete"
+ },
+ {
+  "id": "75399b3e",
+  "key": "git status başarısız: {error}",
+  "tr": "git status başarısız: {error}",
+  "en": "git status failed: {error}"
+ },
+ {
+  "id": "4e2face5",
+  "key": "Dallar listelenemedi",
+  "tr": "Dallar listelenemedi",
+  "en": "Couldn't list the branches",
+  "note": "git: the repository's branches"
+ },
+ {
+  "id": "c94d1924",
+  "key": "Geçersiz dal adı: {name}",
+  "tr": "Geçersiz dal adı: {name}",
+  "en": "Invalid branch name: {name}",
+  "note": "git branch name"
+ },
+ {
+  "id": "5a728ff0",
+  "key": "Dal bulunamadı: {branch}",
+  "tr": "Dal bulunamadı: {branch}",
+  "en": "Branch not found: {branch}",
+  "note": "git branch"
+ },
+ {
+  "id": "43a33dff",
+  "key": "Dal değiştirilemedi: {error}",
+  "tr": "Dal değiştirilemedi: {error}",
+  "en": "Couldn't switch branch: {error}"
+ },
+ {
+  "id": "90e1c3ec",
+  "key": "git status başarısız",
+  "tr": "git status başarısız",
+  "en": "git status failed"
+ },
+ {
+  "id": "90c19fd4",
+  "key": "Değişiklikler stash'e alınamadı",
+  "tr": "Değişiklikler stash'e alınamadı",
+  "en": "Couldn't stash the changes",
+  "note": "git stash: set uncommitted changes aside"
+ },
+ {
+  "id": "6656d3a0",
+  "key": "Dal değiştirildi ama saklanan değişiklikler geri uygulanamadı (git stash listesinde duruyor)",
+  "tr": "Dal değiştirildi ama saklanan değişiklikler geri uygulanamadı (git stash listesinde duruyor)",
+  "en": "The branch was switched but the stashed changes couldn't be applied back (they are still in the git stash list)"
+ },
+ {
+  "id": "422a8876",
+  "key": "Geçersiz başlangıç noktası: {name}",
+  "tr": "Geçersiz başlangıç noktası: {name}",
+  "en": "Invalid starting point: {name}"
+ },
+ {
+  "id": "cb392d6e",
+  "key": "çıkış kodu {code}",
+  "tr": "çıkış kodu {code}",
+  "en": "exit code {code}"
+ },
+ {
+  "id": "077789a3",
+  "key": "{what} başarısız: {msg}",
+  "tr": "{what} başarısız: {msg}",
+  "en": "{what} failed: {msg}",
+  "note": "{what} is a git command name"
+ },
+ {
+  "id": "930df52d",
+  "key": "Uzak depo tanımlı değil",
+  "tr": "Uzak depo tanımlı değil",
+  "en": "No remote is set up",
+  "note": "git: no remote repository is configured"
+ },
+ {
+  "id": "f85471d2",
+  "key": "Ayrık HEAD durumunda çekme yapılamaz",
+  "tr": "Ayrık HEAD durumunda çekme yapılamaz",
+  "en": "Can't pull with a detached HEAD"
+ },
+ {
+  "id": "4b5cfe93",
+  "key": "'{branch}' dalının izlediği bir uzak dal yok",
+  "tr": "'{branch}' dalının izlediği bir uzak dal yok",
+  "en": "'{branch}' has no remote branch it tracks"
+ },
+ {
+  "id": "1faefd0d",
+  "key": "Ayrık HEAD durumunda gönderilemez",
+  "tr": "Ayrık HEAD durumunda gönderilemez",
+  "en": "Can't push with a detached HEAD"
+ },
+ {
+  "id": "9a0d7a58",
+  "key": "Depo adresi geçersiz",
+  "tr": "Depo adresi geçersiz",
+  "en": "The repository address is invalid"
+ },
+ {
+  "id": "26760cd1",
+  "key": "Klasör oluşturulamadı",
+  "tr": "Klasör oluşturulamadı",
+  "en": "Couldn't create the folder"
+ },
+ {
+  "id": "bca71eca",
+  "key": "Depo başlatılamadı",
+  "tr": "Depo başlatılamadı",
+  "en": "Couldn't initialise the repository"
+ },
+ {
+  "id": "ed4b41d6",
+  "key": "bu metin seçilen Git programına güvenle verilemez: {arg}",
+  "tr": "bu metin seçilen Git programına güvenle verilemez: {arg}",
+  "en": "this text can't be passed safely to the chosen Git program: {arg}"
+ },
+ {
+  "id": "3f2f6ec8",
+  "key": "Windows silme onayı ayarını kabul etmedi",
+  "tr": "Windows silme onayı ayarını kabul etmedi",
+  "en": "Windows did not accept the delete confirmation setting"
+ },
+ {
+  "id": "1667662e",
+  "key": "Bu dosya türü döndürülemez",
+  "tr": "Bu dosya türü döndürülemez",
+  "en": "This file type can't be rotated"
+ },
+ {
+  "id": "fc312725",
+  "key": "Çok kareli (animasyonlu) resimler döndürülemez",
+  "tr": "Çok kareli (animasyonlu) resimler döndürülemez",
+  "en": "Multi-frame (animated) pictures can't be rotated"
+ },
+ {
+  "id": "986ac058",
+  "key": "Resim değiştirilemedi: {error}",
+  "tr": "Resim değiştirilemedi: {error}",
+  "en": "Couldn't change the picture: {error}"
+ },
+ {
+  "id": "fbb814d7",
+  "key": "Geçersiz sürücü harfi",
+  "tr": "Geçersiz sürücü harfi",
+  "en": "Invalid drive letter"
+ },
+ {
+  "id": "6d903d76",
+  "key": "{letter}: sürücüsü çıkarılabilir değil",
+  "tr": "{letter}: sürücüsü çıkarılabilir değil",
+  "en": "Drive {letter}: can't be ejected"
+ },
+ {
+  "id": "d4606884",
+  "key": "Uzak depolar okunamadı",
+  "tr": "Uzak depolar okunamadı",
+  "en": "Couldn't read the remotes",
+  "note": "git: the remote repositories"
+ },
+ {
+  "id": "0687aac1",
+  "key": "Şu an: sabit disklerde (HDD) Disk kullanımı, sürücünün dosya tablosunu okuyarak klasörleri tek tek gezmekten çok daha hızlı taranır.",
+  "tr": "Şu an: sabit disklerde (HDD) Disk kullanımı, sürücünün dosya tablosunu okuyarak klasörleri tek tek gezmekten çok daha hızlı taranır.",
+  "en": "For now: on hard disks (HDD), Disk usage reads the drive's file table, which is much faster than walking every folder."
+ },
+ {
+  "id": "42807cf6",
+  "key": "Küçük resimler ve simgeler bellekte tutulur; sınır her pencerenin kendi önbelleği içindir ve aşılınca en eskiden kullanılanlar atılır. Windows'un kendi küçük resim önbelleğine dokunulmaz.",
+  "tr": "Küçük resimler ve simgeler bellekte tutulur; sınır her pencerenin kendi önbelleği içindir ve aşılınca en eskiden kullanılanlar atılır. Windows'un kendi küçük resim önbelleğine dokunulmaz.",
+  "en": "Thumbnails and icons are kept in memory; the limit is for each window's own cache and when it is passed the least recently used go. Windows' own thumbnail cache is left alone."
+ },
+ {
+  "id": "2eeff08a",
+  "key": "Küçük resimleri diske de kaydet",
+  "tr": "Küçük resimleri diske de kaydet",
+  "en": "Also keep thumbnails on disk"
+ },
+ {
+  "id": "7d9fa33a",
+  "key": "Hazırlanan küçük resimler rustyfiles'ın kendi klasörüne de yazılır; bir klasör ikinci kez açılınca ya da program yeniden başlayınca diskten okunur. Dosya değişince yeniden hazırlanır. Yalnızca hız farkı yaratır.",
+  "tr": "Hazırlanan küçük resimler rustyfiles'ın kendi klasörüne de yazılır; bir klasör ikinci kez açılınca ya da program yeniden başlayınca diskten okunur. Dosya değişince yeniden hazırlanır. Yalnızca hız farkı yaratır.",
+  "en": "Thumbnails that are made are also written to rustyfiles' own folder; a folder opened a second time, or after a restart, reads them from there. A changed file is made again. Only speed changes."
+ },
+ {
+  "id": "530d74a1",
+  "key": "Diskteki küçük resim sınırı",
+  "tr": "Diskteki küçük resim sınırı",
+  "en": "Limit of thumbnails on disk"
+ },
+ {
+  "id": "334adea8",
+  "key": "Aşılınca en eskiden kullanılan dosyalar silinir.",
+  "tr": "Aşılınca en eskiden kullanılan dosyalar silinir.",
+  "en": "When it is passed the least recently used files are deleted."
+ },
+ {
+  "id": "7399072f",
+  "key": "Diskte",
+  "tr": "Diskte",
+  "en": "On disk"
+ },
+ {
+  "id": "b3b66933",
+  "key": "Gizlenmeden önce bekleme",
+  "tr": "Gizlenmeden önce bekleme",
+  "en": "Wait before hiding"
+ },
+ {
+  "id": "ba0cfc07",
+  "key": "Otomatik gizleme açıkken imleç Dock'tan ayrıldıktan sonra ne kadar beklenip saklanacağı.",
+  "tr": "Otomatik gizleme açıkken imleç Dock'tan ayrıldıktan sonra ne kadar beklenip saklanacağı.",
+  "en": "With auto-hide on: how long the Dock waits after the pointer leaves it before it hides."
+ },
+ {
+  "id": "60c89886",
+  "key": "Hemen",
+  "tr": "Hemen",
+  "en": "At once"
+ },
+ {
+  "id": "b76de95b",
+  "key": "Boş alanı göster",
+  "tr": "Boş alanı göster",
+  "en": "Show the free space"
+ },
+ {
+  "id": "847b2e54",
+  "key": "Sayılar kullanılan yerine boş alanı ve toplamı söyler",
+  "tr": "Sayılar kullanılan yerine boş alanı ve toplamı söyler",
+  "en": "The numbers give the free space and the total instead of the used space"
  }
 ]

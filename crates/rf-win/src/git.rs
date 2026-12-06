@@ -131,11 +131,11 @@ fn overrides_from(listing: &[u8], scoped: bool) -> Result<RepoOverrides> {
         *first = first.rsplit(|&b| b == b'\n').next().unwrap_or_default();
         // one that does not end its line hides where the first name begins; a scope it hides is not the user's, which is safe
         if !scoped && first.windows(7).skip(1).any(|w| w.eq_ignore_ascii_case(b"filter.")) {
-            bail!("git config çıktısı anlaşılamadı");
+            bail!(crate::tr::tr("git config çıktısı anlaşılamadı"));
         }
     }
     if scoped && fields.len() % 2 != 0 {
-        bail!("git config çıktısı anlaşılamadı");
+        bail!(crate::tr::tr("git config çıktısı anlaşılamadı"));
     }
     let entries: Vec<(bool, &[u8])> = if scoped {
         fields.chunks_exact(2).map(|e| (!matches!(e[0], b"system" | b"global" | b"command"), e[1])).collect()
@@ -162,7 +162,7 @@ fn overrides_from(listing: &[u8], scoped: bool) -> Result<RepoOverrides> {
         // `-c` ends the key at the first '=', and quotes, backslashes, `$`, other bytes… may not reach git as they are (Windows'
         // command line, a git run through a shell, Unicode forms). No real filter has such a name.
         if !name.iter().all(|b| b.is_ascii_alphanumeric() || b"-_. ".contains(b)) {
-            bail!("Depo ayarlarındaki bir süzgeç güvenle kapatılamıyor: {}", String::from_utf8_lossy(name));
+            bail!(crate::tr::tr("Depo ayarlarındaki bir süzgeç güvenle kapatılamıyor: {name}").replace("{name}", &String::from_utf8_lossy(name)));
         }
         names.insert(String::from_utf8_lossy(name).into_owned());
     }
@@ -185,7 +185,7 @@ fn repo_overrides(root: &Path) -> Result<RepoOverrides> {
     // git before 2.26 has no --show-scope
     let out = list(&[])?;
     if !out.status.success() {
-        bail!("git config başarısız: {}", String::from_utf8_lossy(&out.stderr).trim());
+        bail!(crate::tr::tr("git config başarısız: {error}").replace("{error}", String::from_utf8_lossy(&out.stderr).trim()));
     }
     overrides_from(whole(&out.stdout, false)?, false)
 }
@@ -195,7 +195,7 @@ fn repo_overrides(root: &Path) -> Result<RepoOverrides> {
 fn whole(listing: &[u8], scoped: bool) -> Result<&[u8]> {
     let ours: &[u8] = if scoped { b"command\0core.untrackedcache\0" } else { b"core.untrackedcache\0" };
     if !listing.windows(ours.len()).any(|w| w == ours) {
-        bail!("git config çıktısı eksik");
+        bail!(crate::tr::tr("git config çıktısı eksik"));
     }
     Ok(listing)
 }
@@ -267,7 +267,7 @@ pub fn status(repo_root: &Path) -> Result<GitStatus> {
     }
     let out = output(&mut c).map_err(spawn_err)?;
     if !out.status.success() {
-        bail!("git status başarısız: {}", String::from_utf8_lossy(&out.stderr).trim());
+        bail!(crate::tr::tr("git status başarısız: {error}").replace("{error}", String::from_utf8_lossy(&out.stderr).trim()));
     }
     Ok(parse_porcelain_v2(repo_root, &out.stdout))
 }
@@ -484,11 +484,11 @@ mod states_in_tests {
 
 fn spawn_err(e: std::io::Error) -> anyhow::Error {
     if e.kind() == std::io::ErrorKind::NotFound && git_program::is_chosen() {
-        anyhow::anyhow!("Ayarlarda seçilen Git programı bulunamadı")
+        anyhow::anyhow!(crate::tr::tr("Ayarlarda seçilen Git programı bulunamadı"))
     } else if e.kind() == std::io::ErrorKind::NotFound {
-        anyhow::anyhow!("Git bulunamadı (kurulu değil ya da PATH'te yok)")
+        anyhow::anyhow!(crate::tr::tr("Git bulunamadı (kurulu değil ya da PATH'te yok)"))
     } else {
-        anyhow::Error::new(e).context("git çalıştırılamadı")
+        anyhow::Error::new(e).context(crate::tr::tr("git çalıştırılamadı"))
     }
 }
 
@@ -540,7 +540,7 @@ pub fn branches(root: &Path) -> Result<Vec<Branch>> {
             "refs/heads",
             "refs/remotes",
         ],
-        "Dallar listelenemedi",
+        crate::tr::tr("Dallar listelenemedi"),
     )?;
     let mut local = Vec::new();
     let mut remote = Vec::new();
@@ -604,7 +604,7 @@ fn ref_exists(root: &Path, full_ref: &str) -> bool {
 
 fn resolve_target(root: &Path, branch: &str) -> Result<Target> {
     if branch.starts_with('-') || branch.is_empty() {
-        bail!("Geçersiz dal adı: {branch}");
+        bail!(crate::tr::tr("Geçersiz dal adı: {name}").replace("{name}", branch));
     }
     if ref_exists(root, &format!("refs/heads/{branch}")) {
         return Ok(Target::Local(branch.to_string()));
@@ -616,7 +616,7 @@ fn resolve_target(root: &Path, branch: &str) -> Result<Target> {
         }
         return Ok(Target::Track(branch.to_string()));
     }
-    bail!("Dal bulunamadı: {branch}")
+    bail!(crate::tr::tr("Dal bulunamadı: {branch}").replace("{branch}", branch))
 }
 
 fn switch_to(root: &Path, target: &Target, force: bool) -> Result<()> {
@@ -640,7 +640,7 @@ fn switch_to(root: &Path, target: &Target, force: bool) -> Result<()> {
     if err.contains("overwritten") || err.contains("would be lost") {
         bail!("Dal değiştirilemedi: yerel değişiklikler çakışıyor. Değişiklikleri saklayın ya da atın.\n{err}");
     }
-    bail!("Dal değiştirilemedi: {err}")
+    bail!(crate::tr::tr("Dal değiştirilemedi: {error}").replace("{error}", err))
 }
 
 /// Switches to `branch`. A remote-tracking name (`origin/foo`) creates and tracks local `foo`
@@ -651,12 +651,12 @@ pub fn checkout(root: &Path, branch: &str, mode: CheckoutMode) -> Result<()> {
         CheckoutMode::Normal => switch_to(root, &target, false),
         CheckoutMode::Discard => switch_to(root, &target, true),
         CheckoutMode::Stash => {
-            let dirty = !git_text(root, &["status", "--porcelain"], "git status başarısız")?.trim().is_empty();
+            let dirty = !git_text(root, &["status", "--porcelain"], crate::tr::tr("git status başarısız"))?.trim().is_empty();
             if dirty {
                 git_text(
                     root,
                     &["stash", "push", "--include-untracked", "-m", "rustyfiles checkout"],
-                    "Değişiklikler stash'e alınamadı",
+                    crate::tr::tr("Değişiklikler stash'e alınamadı"),
                 )?;
             }
             if let Err(e) = switch_to(root, &target, false) {
@@ -669,7 +669,7 @@ pub fn checkout(root: &Path, branch: &str, mode: CheckoutMode) -> Result<()> {
                 git_text(
                     root,
                     &["stash", "pop"],
-                    "Dal değiştirildi ama saklanan değişiklikler geri uygulanamadı (git stash listesinde duruyor)",
+                    crate::tr::tr("Dal değiştirildi ama saklanan değişiklikler geri uygulanamadı (git stash listesinde duruyor)"),
                 )?;
             }
             Ok(())
@@ -697,27 +697,27 @@ pub fn is_valid_branch_name(name: &str) -> bool {
 /// Creates branch `name` (from `from`, default HEAD); optionally switches to it.
 pub fn create_branch(root: &Path, name: &str, from: Option<&str>, checkout: bool) -> Result<()> {
     if !is_valid_branch_name(name) {
-        bail!("Geçersiz dal adı: {name}");
+        bail!(crate::tr::tr("Geçersiz dal adı: {name}").replace("{name}", name));
     }
     if let Some(f) = from
         && (f.is_empty() || f.starts_with('-'))
     {
-        bail!("Geçersiz başlangıç noktası: {f}");
+        bail!(crate::tr::tr("Geçersiz başlangıç noktası: {name}").replace("{name}", f));
     }
     let mut args: Vec<&str> = if checkout { vec!["switch", "-c", name] } else { vec!["branch", name] };
     if let Some(f) = from {
         args.push(f);
     }
-    git_text(root, &args, "Dal oluşturulamadı").map(|_| ())
+    git_text(root, &args, crate::tr::tr("Dal oluşturulamadı")).map(|_| ())
 }
 
 /// Deletes a local branch (`force` = `-D`, allows unmerged branches).
 pub fn delete_branch(root: &Path, name: &str, force: bool) -> Result<()> {
     if name.is_empty() || name.starts_with('-') {
-        bail!("Geçersiz dal adı: {name}");
+        bail!(crate::tr::tr("Geçersiz dal adı: {name}").replace("{name}", name));
     }
     let flag = if force { "-D" } else { "-d" };
-    git_text(root, &["branch", flag, name], "Dal silinemedi").map(|_| ())
+    git_text(root, &["branch", flag, name], crate::tr::tr("Dal silinemedi")).map(|_| ())
 }
 
 fn flush_line(cur: &mut Vec<u8>, kept: &mut Vec<String>, cb: &mut dyn FnMut(&str)) {
@@ -792,19 +792,19 @@ fn run_streaming(mut cmd: Command, what: &str, on_progress: &mut dyn FnMut(&str)
         msg = tail(stdout_lines);
     }
     if msg.is_empty() {
-        msg = format!("çıkış kodu {}", status.code().unwrap_or(-1));
+        msg = crate::tr::tr("çıkış kodu {code}").replace("{code}", &status.code().unwrap_or(-1).to_string());
     }
-    bail!("{what} başarısız: {msg}")
+    bail!(crate::tr::tr("{what} başarısız: {msg}").replace("{what}", what).replace("{msg}", &msg))
 }
 
 fn remotes(root: &Path) -> Result<Vec<String>> {
     const FAILED: &str = "Uzak depolar okunamadı";
     // (wslgit puts what `git remote` prints, which is the repository's own text, through a shell: see `git_program`)
     if git_program::may_use_shell() {
-        let keys = git_text(root, &["config", "-z", "--name-only", "--list"], FAILED)?;
+        let keys = git_text(root, &["config", "-z", "--name-only", "--list"], crate::tr::tr(FAILED))?;
         return Ok(remotes_in_config(&keys));
     }
-    let t = git_text(root, &["remote"], FAILED)?;
+    let t = git_text(root, &["remote"], crate::tr::tr(FAILED))?;
     Ok(t.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect())
 }
 
@@ -818,7 +818,7 @@ fn remotes_in_config(keys: &str) -> Vec<String> {
 fn require_remote(root: &Path) -> Result<Vec<String>> {
     let r = remotes(root)?;
     if r.is_empty() {
-        bail!("Uzak depo tanımlı değil");
+        bail!(crate::tr::tr("Uzak depo tanımlı değil"));
     }
     Ok(r)
 }
@@ -847,10 +847,10 @@ pub fn fetch(root: &Path, on_progress: &mut dyn FnMut(&str)) -> Result<()> {
 pub fn pull(root: &Path, on_progress: &mut dyn FnMut(&str)) -> Result<()> {
     require_remote(root)?;
     let Some(branch) = current_branch(root) else {
-        bail!("Ayrık HEAD durumunda çekme yapılamaz");
+        bail!(crate::tr::tr("Ayrık HEAD durumunda çekme yapılamaz"));
     };
     if upstream_of(root, &branch).is_none() {
-        bail!("'{branch}' dalının izlediği bir uzak dal yok");
+        bail!(crate::tr::tr("'{branch}' dalının izlediği bir uzak dal yok").replace("{branch}", &branch));
     }
     let mut c = git_cmd(root)?;
     let has_rebase_cfg = run_git(root, &["config", "--get", "pull.rebase"]).map(|o| o.status.success()).unwrap_or(false);
@@ -866,7 +866,7 @@ pub fn pull(root: &Path, on_progress: &mut dyn FnMut(&str)) -> Result<()> {
 pub fn push(root: &Path, on_progress: &mut dyn FnMut(&str)) -> Result<()> {
     let remotes = require_remote(root)?;
     let Some(branch) = current_branch(root) else {
-        bail!("Ayrık HEAD durumunda gönderilemez");
+        bail!(crate::tr::tr("Ayrık HEAD durumunda gönderilemez"));
     };
     let mut c = git_cmd(root)?;
     c.args(["push", "--progress"]);
@@ -906,14 +906,14 @@ pub fn remote_url(root: &Path) -> Option<String> {
 pub fn connect_remote(root: &Path, url: &str) -> Result<()> {
     let url = url.trim();
     if url.is_empty() {
-        bail!("Depo adresi boş");
+        bail!(crate::tr::tr("Depo adresi boş"));
     }
     // (an address is never an option of `git remote`: a private security report)
     if url.starts_with('-') {
-        bail!("Depo adresi geçersiz");
+        bail!(crate::tr::tr("Depo adresi geçersiz"));
     }
     let verb = if remotes(root)?.iter().any(|r| r == "origin") { "set-url" } else { "add" };
-    git_text(root, &["remote", verb, "--", "origin", url], "Uzak depo bağlanamadı").map(|_| ())
+    git_text(root, &["remote", verb, "--", "origin", url], crate::tr::tr("Uzak depo bağlanamadı")).map(|_| ())
 }
 
 /// Whether there is anything to commit (changed, added, deleted or untracked files).
@@ -925,15 +925,15 @@ pub fn has_changes(root: &Path) -> bool {
 pub fn commit_all(root: &Path, message: &str) -> Result<()> {
     let message = message.trim();
     if message.is_empty() {
-        bail!("Kayıt açıklaması boş");
+        bail!(crate::tr::tr("Kayıt açıklaması boş"));
     }
     if !has_changes(root) {
-        bail!("Kaydedilecek değişiklik yok");
+        bail!(crate::tr::tr("Kaydedilecek değişiklik yok"));
     }
-    git_text(root, &["add", "-A"], "Değişiklikler eklenemedi")?;
+    git_text(root, &["add", "-A"], crate::tr::tr("Değişiklikler eklenemedi"))?;
     const FAILED: &str = "Kaydedilemedi";
     if !git_program::is_chosen() {
-        return git_text(root, &["commit", "-q", "-m", message], FAILED).map(|_| ());
+        return git_text(root, &["commit", "-q", "-m", message], crate::tr::tr(FAILED)).map(|_| ());
     }
     // A chosen program is handed the message on its input: as an argument it may meet a shell (see `git_program`).
     let mut c = git_cmd(root)?;
@@ -945,13 +945,13 @@ pub fn commit_all(root: &Path, message: &str) -> Result<()> {
     std::thread::spawn(move || {
         let _ = std::io::Write::write_all(&mut stdin, text.as_bytes());
     });
-    text_of(child.wait_with_output().map_err(spawn_err)?, FAILED).map(|_| ())
+    text_of(child.wait_with_output().map_err(spawn_err)?, crate::tr::tr(FAILED)).map(|_| ())
 }
 
 /// `git init` in `dir` (created when missing).
 pub fn init(dir: &Path) -> Result<()> {
-    std::fs::create_dir_all(dir).map_err(|e| anyhow::Error::new(e).context("Klasör oluşturulamadı"))?;
-    git_text(dir, &["init", "-q"], "Depo başlatılamadı").map(|_| ())
+    std::fs::create_dir_all(dir).map_err(|e| anyhow::Error::new(e).context(crate::tr::tr("Klasör oluşturulamadı")))?;
+    git_text(dir, &["init", "-q"], crate::tr::tr("Depo başlatılamadı")).map(|_| ())
 }
 
 /// Clones `url` into a new folder under `dest_parent` (named after the repository) and returns
@@ -959,12 +959,12 @@ pub fn init(dir: &Path) -> Result<()> {
 pub fn clone(url: &str, dest_parent: &Path, on_progress: &mut dyn FnMut(&str)) -> Result<PathBuf> {
     let url = url.trim();
     if url.is_empty() {
-        bail!("Depo adresi boş");
+        bail!(crate::tr::tr("Depo adresi boş"));
     }
     let last = url.trim_end_matches(['/', '\\']).rsplit(['/', '\\', ':']).next().unwrap_or("");
     let name = last.strip_suffix(".git").unwrap_or(last);
     let name = if name.is_empty() { "repo" } else { name };
-    std::fs::create_dir_all(dest_parent).map_err(|e| anyhow::Error::new(e).context("Hedef klasör oluşturulamadı"))?;
+    std::fs::create_dir_all(dest_parent).map_err(|e| anyhow::Error::new(e).context(crate::tr::tr("Hedef klasör oluşturulamadı")))?;
     let mut c = git_cmd(dest_parent)?;
     // (a repository named "remote" is one wslgit would take for a command, see `git_program`; "./remote" is not)
     let dest = if git_program::may_use_shell() { format!("./{name}") } else { name.to_string() };

@@ -1096,11 +1096,20 @@ pub struct Settings {
     pub status_clear_hours: u32,
     /// The thumbnail cache's limit in MB (the cache is in memory); `None` = the default, 64 MB, and no key in the file.
     pub thumb_cache_mb: Option<u32>,
+    /// Thumbnails are also kept in files of our own under the data folder, so that a folder opened a second time (or after a restart)
+    /// reads them instead of making them again (`rf_win::thumb_disk`). On by default: it changes nothing that can be seen but speed,
+    /// and the files are bounded (`thumb_disk_mb`) and can be cleared from Settings.
+    pub thumb_disk_cache: bool,
+    /// The limit of those files in MB; `None` = the default, 512 MB, and no key in the file.
+    pub thumb_disk_mb: Option<u32>,
     pub show_libraries: bool,
     /// HyperDownload's row stands with the pinned folders, at the top of the sidebar, instead of above the Recycle Bin.
     pub hd_pinned_top: bool,
     /// Each drive in the sidebar says how much of it is used, in numbers ("238 GB / 500 GB"), under its bar. Issue 167.
     pub sidebar_drive_space: bool,
+    /// With the numbers on: they say the free space of the total ("120 GB boş / 500 GB", as Home's drive cards and File Explorer do)
+    /// instead of the used one (off; discussion 1215).
+    pub sidebar_drive_free: bool,
     /// A "Klasörler" section in the sidebar: the folder tree (drives and the profile folder as roots). Off by default.
     pub sidebar_tree: bool,
     /// The tree opens the branch to the open folder, marks it and scrolls it into view after every navigation.
@@ -1228,6 +1237,9 @@ pub struct Settings {
     /// With auto-hide on: the dock hides only while a window lies where it stands, and comes back up when that window is minimised,
     /// closed or moved away (off: it hides whenever the pointer leaves it). A user on Discord, 2026-11-20.
     pub dock_autohide_windows: bool,
+    /// With auto-hide on: how long the pointer may be away before the dock goes down, in tenths of a second (9 = 0.9 s, as before;
+    /// 0 = at once). Pa.One1 on Discord, 2026-12-05: "remove the 1 sec wait after moving cursor away from the taskbar".
+    pub dock_autohide_delay: u8,
     /// The dock's islands on a solid fill instead of the glass (off; issue 113).
     pub dock_opaque: bool,
     /// Use the Windows compositor's blur for the three islands, without capturing the desktop (read at Dock startup).
@@ -1242,6 +1254,9 @@ pub struct Settings {
     pub dock_show_desktop: bool,
     /// The Dock's clock shows the seconds, and is then drawn again every second (off by default).
     pub dock_clock_seconds: bool,
+    /// The battery button shows the percentage under its symbol, and both take a colour when it runs low or charges (off). A user
+    /// on Discord, 2026-12-05: "I forget to charge my laptop because the icon remains white and with no battery level".
+    pub dock_battery_level: bool,
     /// The app's name under each icon of the middle island (off). Issue 137: "would really like to see app names under the icon".
     pub dock_labels: bool,
     /// Pinned apps that are not running stand in the left island, as launchers; the middle one holds the running apps (off). Issue 137:
@@ -1582,9 +1597,12 @@ impl Default for Settings {
             status_clear_hours: 0,
             transfer_progress: TransferProgress::StatusBar,
             thumb_cache_mb: None,
+            thumb_disk_cache: true,
+            thumb_disk_mb: None,
             show_libraries: false,
             hd_pinned_top: false,
             sidebar_drive_space: false,
+            sidebar_drive_free: false,
             sidebar_tree: false,
             sidebar_tree_follow: true,
             address_commands: true,
@@ -1632,12 +1650,14 @@ impl Default for Settings {
             dock_side_tall: false,
             dock_autohide: false,
             dock_autohide_windows: false,
+            dock_autohide_delay: 9,
             dock_opaque: false,
             dock_system_blur: false,
             dock_adaptive_tone: true,
             dock_performance: false,
             dock_show_desktop: false,
             dock_clock_seconds: false,
+            dock_battery_level: false,
             dock_labels: false,
             dock_pins_left: false,
             dock_hide_places: false,
@@ -2110,6 +2130,11 @@ impl Settings {
         crate::background::sync_tray(self.run_in_background);
         crate::background::sync_explorer_catch(self.catch_explorer_windows);
         crate::themes::set(&self.theme_folder);
+        rf_win::thumb_disk::configure(
+            local_data_dir().map(|d| d.join("thumbcache")),
+            self.thumb_disk_cache,
+            rf_core::thumbcache::disk_limit_mb(self.thumb_disk_mb) as u64,
+        );
         crate::quick_search::sync(self);
         // (the system's own short date and time for the "System" style and older dates, issue 59; set once)
         rf_core::format::set_system_format(rf_win::datefmt::short_date_time);

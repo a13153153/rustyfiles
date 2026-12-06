@@ -3,25 +3,25 @@
     {
       "id": "hyperdownload",
       "name": "HyperDownload",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "license": "MIT",
       "source": "https://github.com/gelenmedya/hyperdownload",
       "files": {
         "x64": {
-          "url": "https://github.com/gelenmedya/hyperdownload/releases/download/v0.1.0/hyperdownload-0.1.0-x64.zip",
-          "sha256": "163e93e8004db6a048b4aec1e04e1a4be4f6af350a4c8fff7cd657a7e48091b0",
-          "size": 6991444
+          "url": "https://github.com/gelenmedya/hyperdownload/releases/download/v0.2.0/hyperdownload-0.2.0-x64.zip",
+          "sha256": "8eddaa814e128939c3a6fa5f5b3594f3d3872195b067da0864b80eb42f28d359",
+          "size": 7045915
         },
         "arm64": {
-          "url": "https://github.com/gelenmedya/hyperdownload/releases/download/v0.1.0/hyperdownload-0.1.0-arm64.zip",
-          "sha256": "961583a4441c1f1f6f584acafd72c1680164332a323ada46fd7cc80fffd7159e",
-          "size": 6757498
+          "url": "https://github.com/gelenmedya/hyperdownload/releases/download/v0.2.0/hyperdownload-0.2.0-arm64.zip",
+          "sha256": "0de305ad4a97a30445c27eb66f4976f3c7150b7a2c3bfdd3e857ee282fec50e1",
+          "size": 6808685
         }
       },
       "extension": {
-        "url": "https://github.com/gelenmedya/hyperdownload/releases/download/v0.1.0/hyperdownload-0.1.0-extension.zip",
-        "sha256": "1ad540db9dfc0ba9f7adef29e2253fa6bb843b9041ba88475072200d27152436",
-        "size": 22710
+        "url": "https://github.com/gelenmedya/hyperdownload/releases/download/v0.2.0/hyperdownload-0.2.0-extension.zip",
+        "sha256": "c4b1965d3e6a7ffc0ccccde5b6ec5214a2d81158c4ba1119f077579524301b1e",
+        "size": 22924
       }
     }
   ]

@@ -253,12 +253,14 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         for col in millerLeft + [millerNext] {
             col.isHidden = true
             col.icon = { [weak self] item, path in self?.display.icon(item, path: path) ?? NSImage() }
-            col.onOpenFolder = { [weak self] u in self?.onOpenFolder?(u) }
-            col.onPick = { [weak self] u in self?.onReveal?(u) }
+            col.onOpenFolder = { [weak self] u in (self?.onColumnFolder ?? self?.onOpenFolder)?(u) }
+            col.onPick = { [weak self] u in (self?.onColumnFile ?? self?.onReveal)?(u) }
             col.onMenu = { [weak self] u, isDir, isPackage in self?.sideColumnMenu(u, isDir: isDir, isPackage: isPackage) }
             col.onOpenInNewTab = { [weak self] u in self?.onOpenInNewTab?(u) }
             card.addSubview(col)
         }
+        millerDivider.isHidden = true
+        card.addSubview(millerDivider)
         shelfPane.isHidden = true
         shelfPane.onClose = { [weak self] in self?.shelfShown = false }
         status.onGit = { [weak self] info, view, rect in
@@ -300,6 +302,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     /// Columns: the two parents at the left (farthest first) and the selected folder's column.
     let millerLeft = [MillerColumn(), MillerColumn()]
     let millerNext = MillerColumn()
+    private let millerDivider = MillerDivider()
 
     /// The open folder's parents and the selected folder, in the side columns.
     func updateMillerColumns() {
@@ -344,6 +347,9 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
 
     /// A file picked in a side column: its folder, with it selected.
     var onReveal: ((URL) -> Void)?
+    /// a click in a side column (Columns view): the window opens the folder / shows the file and focuses the list
+    var onColumnFolder: ((URL) -> Void)?
+    var onColumnFile: ((URL) -> Void)?
 
     /// The shelf pane (shelf_view.rs), at the right of the list, left of the preview pane.
     let shelfPane = ShelfPane()
@@ -424,6 +430,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         let top = barH + Metrics.headerHeight
         status.frame = NSRect(x: 0, y: b.height - statusH, width: b.width, height: Metrics.statusBarHeight)
         scroll.frame = NSRect(x: 0, y: top, width: b.width, height: b.height - statusH - top)
+        millerDivider.isHidden = true
         if viewMode == .columns && !pageShown {
             // the parents that fit at the left, the open folder's column, then the next one
             let w = ColumnMetrics.width, h = b.height - statusH - barH
@@ -440,6 +447,8 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             }
             scroll.frame = NSRect(x: x, y: barH, width: w, height: h)
             x += w
+            millerDivider.frame = NSRect(x: x - 1, y: barH, width: 1, height: h)
+            millerDivider.isHidden = false
             millerNext.isHidden = !next
             millerNext.frame = NSRect(x: x, y: barH, width: max(w, b.width - x), height: h)
         }
@@ -689,10 +698,11 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     /// Everything the file browser shows, hidden while a full-card page (Settings, Home, Disk usage) is up.
     private func hideBrowserViews() {
         ([commandBar, header, scroll, tileScroll, status, message, privacyButton] as [NSView]
-            + millerLeft + [millerNext]).forEach { $0.isHidden = true }
+            + millerLeft + [millerNext, millerDivider]).forEach { $0.isHidden = true }
     }
 
     func showSettings(page: SettingsPage? = nil) {
+        selectFirstIn = nil
         renaming = nil
         folder = nil
         url = nil
@@ -713,6 +723,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
 
     /// The Home page fills the card, as Settings does.
     func showHome() {
+        selectFirstIn = nil
         folder = nil
         url = nil
         archive = nil
@@ -737,6 +748,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
 
     /// The disk usage page for `root` fills the card; returns the walk (the tab keeps it).
     func showDiskUsage(_ root: URL, scan: DiskScan?, onRescan: @escaping (DiskScan) -> Void) -> DiskScan {
+        selectFirstIn = nil
         folder = nil
         url = nil
         archive = nil
@@ -863,7 +875,13 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         adaptLayout(for: url)
         updateMillerColumns()
         if !same { refreshGit() }
-        let rows = IndexSet(names.compactMap { folder.rowOf(name: $0).map(Int.init) })
+        var rows = IndexSet(names.compactMap { folder.rowOf(name: $0).map(Int.init) })
+        if let target = selectFirstIn, target.standardizedFileURL.path == url.standardizedFileURL.path || !same {
+            selectFirstIn = nil
+            if rows.isEmpty, target.standardizedFileURL.path == url.standardizedFileURL.path, viewMode == .columns, let first = (0..<Int(folder.count())).first(where: { !foldedRows.contains($0) }) {
+                rows = [first]
+            }
+        }
         selectRows(rows, scrollToFirst: y == nil)
         if let y {
             // the place it was at, kept within the list as it is now: a list that got shorter, or a
@@ -888,9 +906,10 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         return b
     }()
 
-    func show(error text: String, at url: URL) {
+    func show(error text: String, at url: URL, needsAccess: Bool) {
+        selectFirstIn = nil
         defer {
-            privacyButton.isHidden = !text.contains("Full Disk Access")
+            privacyButton.isHidden = !needsAccess
             privacyButton.sizeToFit()
             privacyButton.frame.origin = NSPoint(x: (card.bounds.width - privacyButton.frame.width) / 2, y: message.frame.maxY + 8)
         }
@@ -1566,6 +1585,10 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     var onGoUp: (() -> Void)?
     /// Settings › Typing in a folder: letters typed in the list go to the filter box.
     var onTypeToFilter: ((String) -> Void)?
+    /// → into a folder: that folder, once shown, has its first row selected, as in the Finder.
+    var selectFirstIn: URL?
+    /// ← in the Columns view: up one level, selecting the folder left.
+    var onColumnsBack: (() -> Void)?
     /// The list (or its grid) took the keyboard: in a dual pane, its pane becomes the active one.
     var onFocus: (() -> Void)?
     /// Whether the columns were made for a gathered listing (with the Folder column).
@@ -2148,7 +2171,8 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         v.groupFolded = foldedRows.contains(row)
         v.striped = AppSettings.alternatingRows && row % 2 == 1
         v.detailTip = AppSettings.hoverDetails && !foldedRows.contains(row) ? { [weak self] in self?.hoverDetails(row: row) } : nil
-        v.onLens = AppSettings.isGlass && tableView.selectedRowIndexes.count == 1 && tableView.selectedRowIndexes.first == row
+        // the glass lens is a Details-view look; in Columns it hid the selected row of a column just opened
+        v.onLens = viewMode == .details && AppSettings.isGlass && tableView.selectedRowIndexes.count == 1 && tableView.selectedRowIndexes.first == row
         return v
     }
 
@@ -2430,9 +2454,11 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         case ("\u{7f}", []): onBack?()
         // Columns: → goes into the selected folder, ← back out to the parent
         case (String(Character(UnicodeScalar(NSRightArrowFunctionKey)!)), _) where viewMode == .columns && millerNext.dir != nil:
+            selectFirstIn = millerNext.dir
             onOpenFolder?(millerNext.dir!)
         case (String(Character(UnicodeScalar(NSLeftArrowFunctionKey)!)), _) where viewMode == .columns:
-            onGoUp?()
+            // out of a folder, its column opens again at the right: the folder is marked whatever the setting
+            (onColumnsBack ?? onGoUp)?()
         case ("\u{7f}", [.command]), (String(Character(UnicodeScalar(NSDeleteFunctionKey)!)), _): trashSelected()
         case _ where AppSettings.typeToFilter && mods.subtracting([.shift, .capsLock]).isEmpty && !pageShown:
             // Settings › Typing in a folder › Filters this folder: a letter starts the filter box

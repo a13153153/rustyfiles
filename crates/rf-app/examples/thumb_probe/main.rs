@@ -12,14 +12,11 @@
 //! - `video`: rustdecoder's first frame on the GPU (open + decode + read back, a new GPU device each time);
 //! - `stream`: a PNG read row by row and shrunk as it is read; `inflate`: only the PNG's inflating (the one-thread floor);
 //! - `psd`: rustyfiles' own Photoshop reader;
-//! - `dc-1`, `dc-16`, `dc-skip`: a JPEG from its blocks' averages alone (dcjpeg.rs), on 1 or 16 threads, and skipping the
+//! - `dc-1`, `dc-16`, `dc-skip`: a JPEG from its blocks' averages alone (rf-core's dcjpeg.rs), on 1 or 16 threads, and skipping the
 //!   restart intervals the thumbnail needs no row from.
 //! Env: PROBE_ONLY=jpeg|png|raw|video|psd, PROBE_MIN_MB, PROBE_BATCH=<workers> (a whole folder, Windows against ours),
 //! PROBE_CACHE (ways to keep made thumbnails on disk: size, store and read time), PROBE_PHASES (where the time goes), PROBE_DEBUG (+ PROBE_SAVE=<dir>: the DC thumbnail beside Windows' codec's).
 //! Windows' thumbnail cache is only read and added to (as by any Explorer visit), never deleted.
-
-#[cfg(windows)]
-mod dcjpeg;
 
 #[cfg(windows)]
 use image::ImageEncoder;
@@ -43,7 +40,7 @@ fn main() {
 }
 
 #[cfg(windows)]
-const KINDS: [&str; 14] = ["cache", "forced", "factory", "embedded", "wic", "full", "video", "stream", "psd", "dc-1", "dc-16", "dc-skip", "inflate", "video-gpu"];
+const KINDS: [&str; 15] = ["cache", "forced", "factory", "embedded", "wic", "full", "video", "stream", "psd", "dc-1", "dc-16", "dc-skip", "inflate", "video-gpu", "dc-real"];
 
 #[cfg(windows)]
 fn probe_folder(dir: &std::path::Path, size: u32, per: usize) {
@@ -115,6 +112,7 @@ fn probe_folder(dir: &std::path::Path, size: u32, per: usize) {
                 time(9, &mut || dc_thumb(p, size, 1, false));
                 time(10, &mut || dc_thumb(p, size, 16, false));
                 time(11, &mut || dc_thumb(p, size, 16, true));
+                time(14, &mut || rf_win::dc_thumb::thumbnail(p, size).is_some());
                 if std::env::var("PROBE_DEBUG").is_ok() {
                     dc_check(p, size);
                 }
@@ -162,7 +160,7 @@ fn probe_folder(dir: &std::path::Path, size: u32, per: usize) {
                                 continue;
                             }
                             let _ = match kind_of(p).unwrap() {
-                                Kind::Jpeg => embedded(p, size) || dc_thumb(p, size, 16, true) || wic_scaled(p, size),
+                                Kind::Jpeg => embedded(p, size) || rf_win::dc_thumb::thumbnail(p, size).is_some() || wic_scaled(p, size),
                                 Kind::Raw => embedded(p, size),
                                 Kind::Png => png_stream(p, size),
                                 Kind::Psd => rf_win::psd_thumb::thumbnail(p, size).is_some(),
@@ -475,7 +473,7 @@ fn png_stream(p: &std::path::Path, size: u32) -> bool {
     run().is_some()
 }
 
-/// The DC-only JPEG thumbnail (see dcjpeg.rs), shrunk to its size from the block rows it decoded.
+/// The DC-only JPEG thumbnail (see rf-core's dcjpeg.rs), shrunk to its size from the block rows it decoded.
 #[cfg(windows)]
 fn dc_pixels(p: &std::path::Path, size: u32, threads: usize, skip: bool) -> Option<(usize, usize, Vec<u8>, usize, usize)> {
     let t = std::time::Instant::now();
@@ -483,21 +481,10 @@ fn dc_pixels(p: &std::path::Path, size: u32, threads: usize, skip: bool) -> Opti
     if std::env::var("PROBE_PHASES").is_ok() {
         eprintln!("  read {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
     }
-    let d = dcjpeg::decode(&bytes, size, threads, skip)?;
-    let (ow, oh) = (d.ow, d.oh);
-    let mut out = vec![0u8; ow * oh * 3];
-    for j in 0..oh {
-        let br = dcjpeg::sample_row(j, oh, d.bh);
-        let row = &d.rgb[br * d.bw * 3..(br + 1) * d.bw * 3];
-        for i in 0..ow {
-            let (a, b) = (i * d.bw / ow, ((i + 1) * d.bw / ow).max(i * d.bw / ow + 1));
-            for c in 0..3 {
-                let sum: u32 = (a..b).map(|x| row[x * 3 + c] as u32).sum();
-                out[(j * ow + i) * 3 + c] = (sum / (b - a) as u32) as u8;
-            }
-        }
-    }
-    Some((ow, oh, out, d.segments_decoded, d.segments_total))
+    let d = rf_core::dcjpeg::decode(&bytes, size, threads, skip, &|| {})?;
+    let (segments_decoded, segments_total) = (d.segments_decoded, d.segments_total);
+    let (ow, oh, out) = rf_core::dcjpeg::to_rgb(&d);
+    Some((ow, oh, out, segments_decoded, segments_total))
 }
 
 #[cfg(windows)]

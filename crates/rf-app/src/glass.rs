@@ -266,6 +266,12 @@ pub fn lens_phase(hwnd: isize, slot: u8) -> LensPhase {
 }
 
 /// The pill a moving row paints itself: the lens's shape and about its tone, without the glass.
+/// How round a list row is while the glass lens marks the selection: as round as the lens on a row of that height, so the hover
+/// behind another row has the lens's corners (it had the plain 6 px ones beside the lens's 14).
+pub fn row_radius(height: f32) -> Pixels {
+    px((height / 2.0).min(LENS_MAX_RADIUS))
+}
+
 pub fn lens_stand_in(dark: bool, height: f32) -> impl IntoElement {
     let (fill, edge) = if dark { (0.085, 0.20) } else { (0.55, 0.60) };
     div()

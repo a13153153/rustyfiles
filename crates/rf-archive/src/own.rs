@@ -26,37 +26,37 @@ pub(crate) fn map_err(e: rarchive::Error) -> anyhow::Error {
 pub(crate) fn describe(e: &rarchive::Error) -> String {
     use rarchive::Error as E;
     match e {
-        E::Io(x) => format!("Arşiv dosyası okunamadı: {x}"),
-        E::NotArchive => "Bu dosya bir arşiv değil ya da başı bozuk.".into(),
-        E::OldFormat => "Bu, RAR 1.3/1.4 biçiminde çok eski bir arşiv (1990'lar); rustyfiles bu biçimi açmıyor. WinRAR ya da 7-Zip açabilir.".into(),
+        E::Io(x) => crate::tr::tr("Arşiv dosyası okunamadı: {error}").replace("{error}", &x.to_string()),
+        E::NotArchive => crate::tr::tr("Bu dosya bir arşiv değil ya da başı bozuk.").into(),
+        E::OldFormat => crate::tr::tr("Bu, RAR 1.3/1.4 biçiminde çok eski bir arşiv (1990'lar); rustyfiles bu biçimi açmıyor. WinRAR ya da 7-Zip açabilir.").into(),
         E::Unsupported(what) => unsupported(what),
-        E::Corrupt(what) => format!("Arşiv bozuk ya da yarım inmiş; yeniden indirmeyi deneyin. (Ayrıntı: {what})"),
-        E::BadChecksum(name) => format!("\"{name}\" bozuk çıktı (sağlama tutmuyor). Arşiv hasarlı olabilir; yeniden indirmeyi deneyin."),
-        E::NeedPassword => "Bu arşiv parola ile korunuyor.".into(),
-        E::BadPassword => "Parola yanlış.".into(),
+        E::Corrupt(what) => crate::tr::tr("Arşiv bozuk ya da yarım inmiş; yeniden indirmeyi deneyin. (Ayrıntı: {what})").replace("{what}", what),
+        E::BadChecksum(name) => crate::tr::tr("\"{name}\" bozuk çıktı (sağlama tutmuyor). Arşiv hasarlı olabilir; yeniden indirmeyi deneyin.").replace("{name}", name),
+        E::NeedPassword => crate::tr::tr("Bu arşiv parola ile korunuyor.").into(),
+        E::BadPassword => crate::tr::tr("Parola yanlış.").into(),
     }
 }
 
 fn unsupported(what: &str) -> String {
     let feature = match what {
         "old RAR encryption" => {
-            return "Bu arşiv RAR 1.5/2.0'ın eski şifrelemesini kullanıyor; rustyfiles bunu açmıyor. WinRAR ya da 7-Zip açabilir.".into();
+            return crate::tr::tr("Bu arşiv RAR 1.5/2.0'ın eski şifrelemesini kullanıyor; rustyfiles bunu açmıyor. WinRAR ya da 7-Zip açabilir.").into();
         }
         "missing volume" => {
-            return "Çok parçalı arşivin bir parçası eksik. Bütün parçaları (.part1.rar, .part2.rar… ya da .rar, .r00, .r01…) aynı klasöre koyup tekrar deneyin.".into();
+            return crate::tr::tr("Çok parçalı arşivin bir parçası eksik. Bütün parçaları (.part1.rar, .part2.rar… ya da .rar, .r00, .r01…) aynı klasöre koyup tekrar deneyin.").into();
         }
-        "dictionary larger than 4 GB" => "4 GB'tan büyük sözlük (RAR 7)",
-        "RAR compression method" | "unknown RAR 5 compression version" => "bilinmeyen RAR sıkıştırma yöntemi",
-        "ZIP volume set" => "parçalara bölünmüş ZIP",
-        "ZIP compression or encryption method" | "ZIP compression method" => "ZIP sıkıştırma ya da şifreleme yöntemi (PKWARE güçlü şifreleme olabilir)",
-        "ZIP AES strength" => "ZIP AES şifreleme gücü",
-        "encryption version" | "encryption method" => "şifreleme yöntemi",
-        "members of unknown size" => "boyutu kayıtlı olmayan dosyalar",
-        "unknown header type" => "bilinmeyen başlık türü",
-        w if w.starts_with("7z") => "7z sıkıştırma yöntemi ya da başlık biçimi",
+        "dictionary larger than 4 GB" => crate::tr::tr("4 GB'tan büyük sözlük (RAR 7)"),
+        "RAR compression method" | "unknown RAR 5 compression version" => crate::tr::tr("bilinmeyen RAR sıkıştırma yöntemi"),
+        "ZIP volume set" => crate::tr::tr("parçalara bölünmüş ZIP"),
+        "ZIP compression or encryption method" | "ZIP compression method" => crate::tr::tr("ZIP sıkıştırma ya da şifreleme yöntemi (PKWARE güçlü şifreleme olabilir)"),
+        "ZIP AES strength" => crate::tr::tr("ZIP AES şifreleme gücü"),
+        "encryption version" | "encryption method" => crate::tr::tr("şifreleme yöntemi"),
+        "members of unknown size" => crate::tr::tr("boyutu kayıtlı olmayan dosyalar"),
+        "unknown header type" => crate::tr::tr("bilinmeyen başlık türü"),
+        w if w.starts_with("7z") => crate::tr::tr("7z sıkıştırma yöntemi ya da başlık biçimi"),
         other => other,
     };
-    format!("Bu arşiv henüz desteklenmeyen bir özellik kullanıyor: {feature}.")
+    crate::tr::tr("Bu arşiv henüz desteklenmeyen bir özellik kullanıyor: {feature}.").replace("{feature}", feature)
 }
 
 /// The member's name: for ZIP names without the UTF-8 flag, decoded with the user's legacy
@@ -196,13 +196,13 @@ impl rarchive::Sink for DiskSink<'_> {
         let wanted = self.sh.dest.join(&rel);
         if e.is_dir {
             std::fs::create_dir_all(&wanted)
-                .map_err(|x| self.fail(anyhow::Error::new(x).context(format!("Klasör oluşturulamadı: {}", wanted.display()))))?;
+                .map_err(|x| self.fail(anyhow::Error::new(x).context(crate::tr::tr("Klasör oluşturulamadı: {path}").replace("{path}", &wanted.display().to_string()))))?;
             self.sh.stats.lock().unwrap().dirs += 1;
             return Ok(false);
         }
         if let Some(parent) = wanted.parent() {
             std::fs::create_dir_all(parent)
-                .map_err(|x| self.fail(anyhow::Error::new(x).context(format!("Klasör oluşturulamadı: {}", parent.display()))))?;
+                .map_err(|x| self.fail(anyhow::Error::new(x).context(crate::tr::tr("Klasör oluşturulamadı: {path}").replace("{path}", &parent.display().to_string()))))?;
         }
         // Never overwrite: pick a free name; create_new closes the race window (other
         // threads may be creating files in the same folder).
@@ -215,7 +215,7 @@ impl rarchive::Sink for DiskSink<'_> {
                     target = super::unique_path(&wanted, true)
                 }
                 Err(x) => {
-                    return Err(self.fail(anyhow::Error::new(x).context(format!("Dosya oluşturulamadı: {}", target.display()))));
+                    return Err(self.fail(anyhow::Error::new(x).context(crate::tr::tr("Dosya oluşturulamadı: {path}").replace("{path}", &target.display().to_string()))));
                 }
             }
         };
@@ -232,7 +232,7 @@ impl rarchive::Sink for DiskSink<'_> {
         let Some(o) = self.open.as_mut() else { return Ok(()) };
         if let Err(x) = o.w.write_all(b) {
             let target = o.target.display().to_string();
-            return Err(self.fail(anyhow::Error::new(x).context(format!("Yazılamadı: {target}"))));
+            return Err(self.fail(anyhow::Error::new(x).context(crate::tr::tr("Yazılamadı: {target}").replace("{target}", &target.to_string()))));
         }
         o.written += b.len() as u64;
         let done = self.sh.done.fetch_add(b.len() as u64, Ordering::Relaxed) + b.len() as u64;
@@ -251,7 +251,7 @@ impl rarchive::Sink for DiskSink<'_> {
             Ok(f) => f,
             Err(x) => {
                 let _ = std::fs::remove_file(&target);
-                return Err(self.fail(anyhow::Error::new(x.into_error()).context(format!("Yazılamadı: {}", target.display()))));
+                return Err(self.fail(anyhow::Error::new(x.into_error()).context(crate::tr::tr("Yazılamadı: {path}").replace("{path}", &target.display().to_string()))));
             }
         };
         if let Some(t) = o.mtime {
@@ -292,7 +292,7 @@ pub(crate) fn extract(
             total += e.size;
         }
     }
-    std::fs::create_dir_all(dest).with_context(|| format!("Klasör oluşturulamadı: {}", dest.display()))?;
+    std::fs::create_dir_all(dest).with_context(|| crate::tr::tr("Klasör oluşturulamadı: {path}").replace("{path}", &dest.display().to_string()))?;
     let sh = Shared {
         dest,
         only,

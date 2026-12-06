@@ -152,6 +152,11 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
         {
             return Ok(b);
         }
+        // a big JPEG without such a preview from the average of its 8x8 blocks (see `dc_thumb`): 20-28 ms against the shell's
+        // 166-244 ms; a small, progressive or otherwise unusual file goes on to the shell
+        if let Some(b) = crate::dc_thumb::thumbnail(path, size) {
+            return Ok(b);
+        }
         // SVG drawings from the file itself (issue 1001): Windows has no thumbnail provider for them either
         if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"))
             && let Some(b) = crate::look::decode::svg_thumbnail(path, size)
@@ -424,6 +429,30 @@ fn urgent_image(path: &Path, size: u32, kind: Kind) -> Option<Bgra> {
     get_image(path, size, kind).ok()
 }
 
+/// The picture of a worker's request: from our own thumbnail files when they have it (`thumb_disk`), else made as always and,
+/// when that cost something, written there for next time. Only thumbnails (not plain icons) and only what the disk cache
+/// accepts (a file, not too big); anything wrong with the cache ends in making the picture the old way.
+fn make_or_read(req: &Request) -> Option<Bgra> {
+    let make = || get_image(&req.path, req.size, req.kind).ok().map(|b| fit_to(b, kept_px(req.size, req.fit)));
+    let kind = match req.kind {
+        Kind::Thumbnail => 1,
+        Kind::ThumbnailOnly => 2,
+        Kind::Icon => return make(),
+    };
+    let Some((store, key)) = crate::thumb_disk::key_for(&req.path, req.size, req.fit.unwrap_or(0), kind) else { return make() };
+    if let Some(b) = crate::thumb_disk::get_safe(&store, &key) {
+        return Some(b);
+    }
+    let started = std::time::Instant::now();
+    let made = make();
+    if let Some(b) = &made
+        && started.elapsed() >= crate::thumb_disk::MIN_COST
+    {
+        crate::thumb_disk::put_safe(&store, &key, b);
+    }
+    made
+}
+
 /// The lane for the picture the user is looking at (see `ThumbPool`): its own queue and a thread or two.
 struct Lane {
     queue: Arc<Mutex<Vec<Request>>>,
@@ -494,7 +523,7 @@ impl ThumbPool {
                             let req = stack.lock().pop();
                             let Some(req) = req else { break };
                             let started = std::time::Instant::now();
-                            let image = get_image(&req.path, req.size, req.kind).ok().map(|b| fit_to(b, kept_px(req.size, req.fit))).map(Arc::new);
+                            let image = make_or_read(&req).map(Arc::new);
                             on_done(Response { key: req.key, image, dropped: false, waited: started - req.queued, took: started.elapsed(), urgent: false });
                         }
                     }

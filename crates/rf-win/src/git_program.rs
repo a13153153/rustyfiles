@@ -209,7 +209,7 @@ pub(crate) fn check(c: &Command) -> io::Result<()> {
     }
     match refused(c.get_args()) {
         None => Ok(()),
-        Some(arg) => Err(io::Error::new(io::ErrorKind::InvalidInput, format!("bu metin seçilen Git programına güvenle verilemez: {arg}"))),
+        Some(arg) => Err(io::Error::new(io::ErrorKind::InvalidInput, crate::tr::tr("bu metin seçilen Git programına güvenle verilemez: {arg}").replace("{arg}", &arg.to_string()))),
     }
 }
 

@@ -19,7 +19,7 @@ final class BrowserTab {
     var back: [URL] = []
     var forward: [URL] = []
     var folder: Folder?
-    var error: String?
+    var error: (text: String, needsAccess: Bool)?
     /// Set while the tab shows a folder inside an archive.
     var archive: ArchiveView?
     var selection: [String] = []
@@ -470,7 +470,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
         sidebar.onSelect = { [weak self] item in
             guard let self else { return }
-            if let url = item.url { self.navigate(to: url) }
+            guard let url = item.url else { return }
+            // a folder opened from the sidebar takes the keyboard: the arrows work in the list at
+            // once (the sidebar is mouse-only and would stay first responder); Columns marks its first row
+            let opensFolder = url.isFileURL && item.kind != .trash
+            self.navigateTakingKeyboard(to: url, markFirst: opensFolder)
         }
         sidebar.onEject = { [weak self] url in self?.eject(url) }
         handle.currentWidth = { [weak self] in self?.sidebarWidth ?? Metrics.sidebarWidth }
@@ -516,6 +520,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         }
         l.onFocus = { [weak self] in self?.focusPane(right: right) }
         l.onOpenFolder = { url in pane { $0.navigate(to: url) }() }
+        l.onColumnFolder = { url in pane { $0.navigateTakingKeyboard(to: url, markFirst: true, markOrigin: true) }() }
+        l.onColumnFile = { url in pane { $0.navigateTakingKeyboard(to: url.deletingLastPathComponent(), selecting: url.lastPathComponent, markFirst: false) }() }
         l.onOpenInNewTab = { [weak self] url in self?.openTab(url) }
         l.onOpenInBackgroundTab = { [weak self] url in self?.openTab(url, activate: false) }
         l.onReveal = { url in pane { $0.navigate(to: url.deletingLastPathComponent(), selecting: url.lastPathComponent) }() }
@@ -530,6 +536,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             self.focusPane(right: right)
             self.navBar.omnibar.begin(filterWith: text)
         }
+        l.onColumnsBack = pane { $0.goUp(nil, alwaysSelecting: true) }
         l.shelfPane.onTransfer = { [weak self] kind, urls in
             guard let self, let dest = l.url, dest.isFileURL, !urls.isEmpty else { return }
             Transfer(kind, urls, into: dest).start(window: self.window) { _ in
@@ -656,7 +663,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         } else if let folder = t.folder {
             l.show(folder, at: t.url, selecting: t.selection, scrollTo: t.scrollY, archive: t.archive)
         } else if let error = t.error {
-            l.show(error: error, at: t.url)
+            l.show(error: error.text, at: t.url, needsAccess: error.needsAccess)
         } else if t.loadID == 0 {
             // a tab never listed yet (the other tabs of a restored session, issue 1094): list it
             // now, instead of leaving the last tab's folder on screen
@@ -964,6 +971,24 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     // MARK: navigation
 
+    /// A folder opened with the mouse from the sidebar or a side column takes the keyboard: the arrows
+    /// work in the list at once. Columns marks its first row (`markFirst`), or with `markOrigin` the
+    /// folder this one was left from when the click went up the path; a list already there only takes focus.
+    func navigateTakingKeyboard(to url: URL, selecting name: String? = nil, markFirst: Bool, markOrigin: Bool = false) {
+        let target = url.isFileURL ? url.standardizedFileURL : url
+        var name = name
+        if target != tab.url, list.viewMode == .columns {
+            let here = tab.url.path, up = target.path == "/" ? "/" : target.path + "/"
+            if markOrigin, tab.url.isFileURL, here.hasPrefix(up), here != target.path {
+                name = here.dropFirst(up.count).split(separator: "/").first.map(String.init)
+            } else if markFirst, name == nil {
+                list.selectFirstIn = target
+            }
+        }
+        navigate(to: url, selecting: name)
+        if !tab.isPage { list.focus() }
+    }
+
     func navigate(to url: URL, selecting name: String? = nil) {
         let url = url.isFileURL ? url.standardizedFileURL : url
         guard url != tab.url else { return }
@@ -1144,7 +1169,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             } else {
                 t.folder = nil
                 t.archive = nil
-                t.error = String(localized: "“\(place.inner)” is not in “\(place.archive.lastPathComponent)”.")
+                t.error = (String(localized: "“\(place.inner)” is not in “\(place.archive.lastPathComponent)”."), false)
             }
         case .failure(ArchiveError.PasswordNeeded):
             guard listFor(t) != nil else { return }
@@ -1154,11 +1179,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             }
             t.folder = nil
             t.archive = nil
-            t.error = String(localized: "“\(place.archive.lastPathComponent)” needs a password.")
+            t.error = (String(localized: "“\(place.archive.lastPathComponent)” needs a password."), false)
         case .failure(let e):
             t.folder = nil
             t.archive = nil
-            t.error = String(localized: "“\(place.archive.lastPathComponent)” can’t be opened: \(e.localizedDescription)")
+            t.error = (String(localized: "“\(place.archive.lastPathComponent)” can’t be opened: \(e.localizedDescription)"), false)
         }
         refreshPane(t)
     }
@@ -1245,15 +1270,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         watcher = tab.isPage || !tab.url.isFileURL ? nil : DirectoryWatcher(url: tab.url) { [weak self] in self?.reload() }
     }
 
-    private static func describe(_ error: Error, at url: URL) -> String {
+    private static func describe(_ error: Error, at url: URL) -> (text: String, needsAccess: Bool) {
         let name = FileManager.default.displayName(atPath: url.path)
         switch error as? FsError {
         case .NotFound:
-            return String(localized: "“\(name)” can’t be found.")
+            return (String(localized: "“\(name)” can’t be found."), false)
         case .PermissionDenied:
-            return String(localized: "rustyfiles can’t open “\(name)” because it doesn’t have permission. You can give it access in System Settings › Privacy & Security › Full Disk Access.")
+            return (String(localized: "rustyfiles can’t open “\(name)” because it doesn’t have permission. You can give it access in System Settings › Privacy & Security › Full Disk Access."), true)
         default:
-            return String(localized: "“\(name)” can’t be opened: \(error.localizedDescription)")
+            return (String(localized: "“\(name)” can’t be opened: \(error.localizedDescription)"), false)
         }
     }
 
@@ -1342,7 +1367,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         refreshTabs()
     }
 
-    @objc func goUp(_ sender: Any?) {
+    @objc func goUp(_ sender: Any?) { goUp(sender, alwaysSelecting: false) }
+
+    func goUp(_ sender: Any?, alwaysSelecting: Bool) {
         // Settings goes up to Home, as on Windows
         if tab.isSettings { return goHome(sender) }
         if tab.isHome { return }
@@ -1353,7 +1380,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         if let r = tab.diskRoot { return navigate(to: r) }
         let parent = tab.url.deletingLastPathComponent()
         guard parent.path != tab.url.path else { return }
-        navigate(to: parent, selecting: AppSettings.upSelectsPrevious ? tab.url.lastPathComponent : nil)
+        navigate(to: parent, selecting: alwaysSelecting || AppSettings.upSelectsPrevious ? tab.url.lastPathComponent : nil)
     }
 
     @objc func goHome(_ sender: Any?) { navigate(to: BrowserTab.homeURL) }

@@ -55,7 +55,7 @@ jobs:
           shared-key: release-arm64
           save-if: false
       - name: Release build (ARM64)
-        run: cargo build --release --locked --target aarch64-pc-windows-msvc -p rf-app -p rf-dialog -p rf-shellguard
+        run: cargo build --release --locked --target aarch64-pc-windows-msvc -p rf-app -p rf-dialog -p rf-shellguard -p rf-elevate
       - uses: actions/upload-artifact@v4
         with:
           name: rustyfiles-arm64
@@ -63,6 +63,7 @@ jobs:
             target/aarch64-pc-windows-msvc/release/rustyfiles.exe
             target/aarch64-pc-windows-msvc/release/directlook.exe
             target/aarch64-pc-windows-msvc/release/rustyfiles-shellguard.exe
+            target/aarch64-pc-windows-msvc/release/rustyfiles-elevated.exe
             target/aarch64-pc-windows-msvc/release/rustyfiles_dialog.dll
             LICENSE
           if-no-files-found: error

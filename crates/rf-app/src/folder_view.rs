@@ -923,6 +923,12 @@ pub struct FolderView {
     /// the window does not return to the folder; instead, it jumps to the bottom or to the top"). Back and Up give it back to the
     /// folder they return to (`col_carry`), so the list is where it was, with the folder one came out of selected in it.
     scroll_memory: Vec<(PathBuf, Pixels)>,
+    /// With it, in the Details layout: the row that was selected in those folders and how far below the list's top it stood. Back
+    /// puts that row exactly there again (`place_row`), whatever moved in between: sorted by size, the folder sizes measured again
+    /// after the return reorder the rows, and the pixel place alone then showed other folders (a user on Discord, 2026-12-05).
+    row_memory: Vec<(PathBuf, String, Pixels)>,
+    /// The row of `row_memory` the folder being returned to puts back in its place, once it is listed (see `apply_reselect`).
+    place_row: Option<(String, Pixels)>,
     /// The item `reselect` names is brought to the middle of the list (Back or Up to a folder whose place is not remembered), not
     /// only just into view: at the very edge it looked like a jump to the top or the bottom.
     center_reselect: bool,
@@ -1199,6 +1205,8 @@ impl FolderView {
             place_back: None,
             col_no_autoselect: None,
             scroll_memory: Vec::new(),
+            row_memory: Vec::new(),
+            place_row: None,
             center_reselect: false,
             first_click: None,
             load_serial: 0,
@@ -1347,9 +1355,22 @@ impl FolderView {
         let Some(path) = self.location().path().map(Path::to_path_buf) else { return };
         let y = self.scroll.0.borrow().base_handle.offset().y;
         self.scroll_memory.retain(|(p, _)| *p != path);
-        self.scroll_memory.push((path, y));
+        self.scroll_memory.push((path.clone(), y));
         if self.scroll_memory.len() > KEPT {
             self.scroll_memory.remove(0);
+        }
+        self.row_memory.retain(|(p, ..)| *p != path);
+        if self.view_mode == ViewMode::Details
+            && !self.grouped()
+            && let Some(vi) = self.cursor
+            && let Some(&ei) = self.visible.get(vi)
+            && self.selected.contains(&ei)
+        {
+            let from_top = self.row_h() * vi as f32 + y;
+            self.row_memory.push((path, self.entries[ei as usize].name.to_string(), from_top));
+            if self.row_memory.len() > KEPT {
+                self.row_memory.remove(0);
+            }
         }
     }
 
@@ -1362,6 +1383,7 @@ impl FolderView {
             return;
         }
         let remembered = to.path().and_then(|p| self.scroll_memory.iter().rev().find(|(q, _)| q == p)).map(|(_, y)| *y);
+        self.place_row = to.path().and_then(|p| self.row_memory.iter().rev().find(|(q, ..)| q == p)).map(|(_, name, at)| (name.clone(), *at));
         if self.reselect.is_some() {
             self.col_carry = remembered;
         } else {
@@ -1539,7 +1561,7 @@ impl FolderView {
                     }))
                     // a press anywhere else applies the new name, as in Explorer (issue 180)
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
-                    .child(crate::text_menu::input(&inp).appearance(false).small().px_0())
+                    .child(crate::text_menu::input(&inp).appearance(false).small().px_0().mt(px(-RENAME_TEXT_LIFT)))
                     .into_any_element(),
                 None => div()
                     .flex_1()
@@ -2749,16 +2771,24 @@ impl FolderView {
         if let Some(name) = self.reselect.take() {
             if let Some(vi) = self.visible.iter().position(|&i| &*self.entries[i as usize].name == name) {
                 self.select_only(vi);
-                // (after a click in another column the list starts where that column stood, so the item does not jump)
-                if let Some(y) = self.col_carry.take() {
-                    let base = self.scroll.0.borrow().base_handle.clone();
-                    let mut o = base.offset();
-                    o.y = y;
-                    base.set_offset(o);
+                let place = self.place_row.take().filter(|(n, _)| *n == name && self.view_mode == ViewMode::Details && !self.grouped());
+                if let Some((_, from_top)) = place {
+                    // back where the row was on the screen (`row_memory`); a later size re-sort keeps it there (`size_resort_anchor`)
+                    self.col_carry = None;
+                    self.center_reselect = false;
+                    self.put_row_at(self.visible[vi], from_top);
+                } else {
+                    // (after a click in another column the list starts where that column stood, so the item does not jump)
+                    if let Some(y) = self.col_carry.take() {
+                        let base = self.scroll.0.borrow().base_handle.clone();
+                        let mut o = base.offset();
+                        o.y = y;
+                        base.set_offset(o);
+                    }
+                    let strategy = if std::mem::take(&mut self.center_reselect) { ScrollStrategy::Center } else { ScrollStrategy::Nearest };
+                    let line = self.scroll_line(vi);
+                    self.scroll.scroll_to_item(line, strategy);
                 }
-                let strategy = if std::mem::take(&mut self.center_reselect) { ScrollStrategy::Center } else { ScrollStrategy::Nearest };
-                let line = self.scroll_line(vi);
-                self.scroll.scroll_to_item(line, strategy);
                 if std::mem::take(&mut self.rename_after_load) {
                     self.pending_rename = true;
                 }
@@ -4349,7 +4379,7 @@ impl FolderView {
                     }))
                     // a press anywhere else applies the new name, as in Explorer (issue 180)
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
-                    .child(crate::text_menu::input(&inp).appearance(false).small().px_0()),
+                    .child(crate::text_menu::input(&inp).appearance(false).small().px_0().mt(px(-RENAME_TEXT_LIFT))),
             )
         } else {
             match style {
@@ -5272,8 +5302,54 @@ impl FolderView {
     fn resort_for_sizes(&mut self, cx: &App) {
         let on_disk = cx.global::<crate::settings::Settings>().folder_size_on_disk;
         if self.apply_dir_sizes(on_disk) && self.sort.key == SortKey::Size {
+            // the row one is looking at stays where it is on the screen while the measured sizes move the others around (a user on
+            // Discord, 2026-12-05: after Back in a big folder sorted by size the list stood "at a different area": the place was put
+            // back in pixels, then the sizes that arrived after it reordered the rows under it)
+            let anchor = self.size_resort_anchor();
+            let cursor_ei = self.cursor.and_then(|c| self.visible.get(c).copied());
             self.rebuild_visible();
+            if let Some(ei) = cursor_ei {
+                self.cursor = self.visible.iter().position(|&i| i == ei);
+            }
+            if let Some((ei, from_top)) = anchor {
+                self.put_row_at(ei, from_top);
+            }
         }
+    }
+
+    /// The row a Size re-sort keeps in place: the selected one when it is on the screen, else the first row whose top is on it, as
+    /// (entry, its top minus the list's scrolled top). None at the very top of the list (there the biggest folder is to come up to the
+    /// top, issue 283) and outside the plain Details layout (other layouts and groups place their rows another way).
+    fn size_resort_anchor(&self) -> Option<(u32, Pixels)> {
+        if self.view_mode != ViewMode::Details || self.grouped() {
+            return None;
+        }
+        let (y, h) = {
+            let st = self.scroll.0.borrow();
+            (-st.base_handle.offset().y, st.base_handle.bounds().size.height)
+        };
+        if y <= px(0.5) {
+            return None;
+        }
+        let rh = self.row_h();
+        let first = (y / rh).ceil() as usize;
+        let last = ((y + h) / rh).floor() as usize;
+        let vi = self
+            .cursor
+            .filter(|&c| c >= first && c < last && self.visible.get(c).is_some_and(|ei| self.selected.contains(ei)))
+            .unwrap_or(first);
+        let ei = *self.visible.get(vi)?;
+        Some((ei, rh * vi as f32 - y))
+    }
+
+    /// Scrolls the Details list so that entry `ei`'s row stands `from_top` below the list's top (see `size_resort_anchor`).
+    fn put_row_at(&mut self, ei: u32, from_top: Pixels) {
+        let Some(vi) = self.visible.iter().position(|&i| i == ei) else { return };
+        let y = (self.row_h() * vi as f32 - from_top).max(px(0.));
+        let base = self.scroll.0.borrow().base_handle.clone();
+        let mut o = base.offset();
+        o.y = -y;
+        base.set_offset(o);
     }
 
     /// Narrow panes (dual pane, small windows) drop columns: Type first, then Date.
@@ -6709,7 +6785,7 @@ impl FolderView {
                     }))
                     // a press anywhere else applies the new name, as in Explorer (issue 180)
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
-                    .child(crate::text_menu::input(&inp).appearance(false).small().px_0())
+                    .child(crate::text_menu::input(&inp).appearance(false).small().px_0().mt(px(-RENAME_TEXT_LIFT)))
                     .into_any_element(),
                 None => {
                     let plain = div()
@@ -8286,6 +8362,9 @@ fn empty_state(p: &Palette, icon: L, title: String, sub: &'static str) -> impl I
 /// Inline rename: how far the edit box reaches left of the name (its border plus padding), so
 /// the text inside starts exactly where the name was drawn.
 const RENAME_INSET: f32 = 5.;
+/// How far the rename field is lifted: the kit's text field draws its line 2 px lower than the row draws the same name, so the
+/// name jumped down when F2 opened the box (issue 1146). Measured in Details (rows of 22 to 52 px), List and Columns.
+const RENAME_TEXT_LIFT: f32 = 2.;
 
 /// The empty strip between the rows of the details list and the list's right edge (the preview pane, the other pane, the window).
 ///

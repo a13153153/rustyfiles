@@ -37,6 +37,11 @@ pub fn set_enabled(on: bool) {
     ENABLED.store(on, Ordering::Relaxed);
 }
 
+/// Whether the own-thumbnail setting is on (the other own thumbnail makers of this crate follow it).
+pub(crate) fn enabled() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+}
+
 /// Whether a file of this name may carry a preview this module reads (by its extension only: nothing is opened).
 pub fn handles(path: &Path) -> bool {
     ENABLED.load(Ordering::Relaxed)
@@ -195,7 +200,7 @@ impl<'a> Tiff<'a> {
 }
 
 /// The orientation (tag 0x0112) the first directory of a TIFF block states, when it is one of the eight.
-fn tiff_orientation(t: &[u8]) -> Option<u8> {
+pub(crate) fn tiff_orientation(t: &[u8]) -> Option<u8> {
     let tiff = Tiff::new(t)?;
     let ifd = tiff.u32(4)? as usize;
     let (_, at) = tiff.entries(ifd).into_iter().find(|(tag, _)| *tag == 0x0112)?;

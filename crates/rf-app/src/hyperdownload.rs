@@ -380,51 +380,21 @@ pub fn is_link(text: &str) -> bool {
 /// ones suggested, and where the answer goes (`None`: cancelled).
 type Ask = (String, Vec<(String, u64)>, Vec<usize>, std::sync::mpsc::Sender<Option<Vec<usize>>>);
 
-/// Shows the file list with check boxes in the window in front (the suggested files ticked); "İndir" sends the ticked ones.
+/// Shows the torrent's files as a folder tree with check boxes over a main window (the one in front when it is one); "İndir" sends
+/// the ticked ones (`torrent_choice`). Without a main window the suggested files are taken.
 fn ask_files(name: String, files: Vec<(String, u64)>, suggested: Vec<usize>, reply: std::sync::mpsc::Sender<Option<Vec<usize>>>, cx: &mut gpui_kit::App) {
-    use crate::prompt::{Button, Check, Kind};
-    use std::cell::{Cell, RefCell};
-    use std::rc::Rc;
-    let Some(win) = cx.active_window().or_else(|| cx.windows().first().copied()) else {
+    let mains = crate::workspace::main_windows(cx);
+    // (only a main window paints the choice: one in front that is Settings or DirectLook would leave the download waiting)
+    let win = cx.active_window().filter(|w| mains.iter().any(|m| m.window_id() == w.window_id())).or_else(|| mains.first().copied());
+    let Some(win) = win else {
         let _ = reply.send(Some(suggested));
         return;
     };
-    let cells: Vec<Rc<Cell<bool>>> = (0..files.len()).map(|i| Rc::new(Cell::new(suggested.contains(&i)))).collect();
-    let checks: Vec<Check> = files
-        .iter()
-        .zip(&cells)
-        .map(|((path, len), on)| Check { label: path.clone().into(), note: rf_core::format::size(*len).into(), on: on.clone() })
-        .collect();
-    let reply = Rc::new(RefCell::new(Some(reply)));
-    let (r1, r2) = (reply.clone(), reply.clone());
-    let picked = cells.clone();
-    let _ = win.update(cx, move |_, window, cx| {
-        crate::prompt::show_checks(
-            name,
-            Some(crate::t!("İndirilecek dosyaları seçin").to_string()),
-            checks,
-            vec![
-                Button::new(crate::t!("İndir"), Kind::Primary, move |_, _, _| {
-                    let chosen: Vec<usize> = picked.iter().enumerate().filter(|(_, c)| c.get()).map(|(i, _)| i).collect();
-                    if chosen.is_empty() {
-                        return Err(crate::t!("En az bir dosya seçin").to_string());
-                    }
-                    if let Some(tx) = r1.borrow_mut().take() {
-                        let _ = tx.send(Some(chosen));
-                    }
-                    Ok(())
-                }),
-                Button::new(crate::t!("İptal"), Kind::Normal, move |_, _, _| {
-                    if let Some(tx) = r2.borrow_mut().take() {
-                        let _ = tx.send(None);
-                    }
-                    Ok(())
-                }),
-            ],
-            window,
-            cx,
-        );
-    });
+    let fallback = reply.clone();
+    let shown = win.update(cx, move |_, window, cx| crate::torrent_choice::open(name, files, suggested, reply, window, cx));
+    if shown.is_err() {
+        let _ = fallback.send(None);
+    }
 }
 
 /// What is downloaded: a link (http, https, magnet) or a `.torrent` file.

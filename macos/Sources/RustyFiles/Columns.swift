@@ -111,6 +111,18 @@ final class MillerColumn: NSScrollView {
     }
 }
 
+/// The divider at the right of the open folder's column (the list itself draws none; its
+/// side columns draw their own). A view of its own, so it stays put while the list scrolls.
+@MainActor
+final class MillerDivider: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        Palette.of(self).divider.setFill()
+        bounds.fill()
+    }
+}
+
 @MainActor
 final class MillerRows: HoverView {
     weak var column: MillerColumn?

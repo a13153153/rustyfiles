@@ -46,8 +46,10 @@ pub(crate) fn names_for(app: &str) -> (String, String) {
 fn names_in_session(app: &str, session: u32) -> (String, String) {
     let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".into());
     // A separate settings folder (tests, portable copies) is a separate instance group:
-    // its second launch must not land in the user's everyday window.
-    let suffix = match std::env::var_os("RUSTYFILES_CONFIG_DIR") {
+    // its second launch must not land in the user's everyday window. A portable copy has its own folder without the variable
+    // (discussion 1208: started while the installed rustyfiles ran, it opened in the installed one's window).
+    let dir = std::env::var_os("RUSTYFILES_CONFIG_DIR").or_else(|| crate::portable::data_dir().map(|d| d.into_os_string()));
+    let suffix = match dir {
         Some(dir) => {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();

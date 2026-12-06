@@ -676,6 +676,33 @@ impl NavTree {
         true
     }
 
+    /// Closes every open folder on drive `letter` (its root too), as for "Collapse all folders" but only there: a drive that is to
+    /// be ejected must not be held by the watchers of its open folders. Whether anything was open there.
+    ///
+    /// WHY (issue 1212, found by the reporter): with the folder tree following the open folder, a card's DCIM branch stayed open
+    /// in the tree after the tab went Home, and its folder watchers kept the card "in use", so Eject failed until the branch was
+    /// closed by hand. Closed "by the user", so that the follow rule does not open it again at once if the eject fails.
+    pub fn collapse_drive(&mut self, letter: char, now_ms: u64) -> bool {
+        let on_drive = |p: &Path| {
+            let s = p.to_string_lossy();
+            let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
+            let mut c = s.chars();
+            c.next().is_some_and(|l| l.eq_ignore_ascii_case(&letter)) && c.next() == Some(':')
+        };
+        let open: Vec<NodeId> = (0..self.nodes.len() as NodeId)
+            .filter(|&id| self.live(id) && self.nodes[id as usize].expanded && on_drive(&self.nodes[id as usize].path))
+            .collect();
+        if open.is_empty() {
+            return false;
+        }
+        for id in open {
+            self.collapse_node(id, now_ms, true);
+        }
+        self.trim();
+        self.rebuild();
+        true
+    }
+
     /// Whether any folder (a root too) is open (the menu offers "Collapse all folders" then).
     pub fn any_open(&self) -> bool {
         (0..self.nodes.len() as NodeId).any(|id| self.live(id) && self.nodes[id as usize].expanded)
@@ -1390,6 +1417,25 @@ mod tests {
         assert_eq!(labels(&t).iter().map(|(d, _)| *d).collect::<Vec<_>>(), [0, 0, 0], "only the three roots");
         assert!(!t.any_open());
         assert!(!t.collapse_all(6), "nothing left to close");
+    }
+
+    #[test]
+    fn a_drive_to_be_ejected_has_its_open_folders_closed_and_no_watch_left() {
+        let mut t = tree();
+        let c = id_of(&t, r"C:\");
+        let r = t.toggle(c, 0).remove(0);
+        t.apply_listing(&r, Ok(items(&["a"])), 0);
+        let d = id_of(&t, r"D:\");
+        let r = t.toggle(d, 0).remove(0);
+        t.apply_listing(&r, Ok(items(&["DCIM"])), 0);
+        let dcim = id_of(&t, r"D:\DCIM");
+        let r = t.toggle(dcim, 0).remove(0);
+        t.apply_listing(&r, Ok(items(&["100CANON"])), 0);
+        assert!(t.watch_set().iter().any(|p| p.starts_with(r"D:\")));
+        assert!(t.collapse_drive('d', 5));
+        assert!(!t.watch_set().iter().any(|p| p.starts_with(r"D:\")), "nothing on D: is watched");
+        assert!(t.watch_set().iter().any(|p| p.starts_with(r"C:\")), "C: is left as it was");
+        assert!(!t.collapse_drive('D', 6), "nothing left open on D:");
     }
 
     #[test]

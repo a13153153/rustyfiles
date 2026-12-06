@@ -156,6 +156,14 @@ impl LookManager {
             cx.new(|cx| LookWindow::new(path, topmost, viewer, prepared, window, cx))
         }) {
             Ok(h) => {
+                // opened without focus and not kept on top: in front of the window it was opened from all the same, without taking
+                // the keyboard from the list (issue 1197). After the first frame, when the window is on the screen.
+                if !s.look_focus_on_open && !topmost {
+                    let _ = h.update(cx, |_, window, _| {
+                        let hwnd = window::hwnd_of(window);
+                        window.on_next_frame(move |_, _| rf_win::look::win::raise_without_focus(hwnd));
+                    });
+                }
                 Self::global(cx).active = Some(h);
                 Self::report_windows(cx);
                 if slow {

@@ -80,16 +80,16 @@ impl Drop for Handle {
 /// WinINet codes live in wininet.dll's message table, which `io::Error` cannot format.
 fn wininet_message(code: i32) -> Option<&'static str> {
     Some(match code {
-        12002 => "zaman aşımı",
-        12007 => "sunucu adı çözülemedi",
-        12013 => "kullanıcı adı yanlış",
-        12014 => "parola yanlış",
-        12015 => "oturum açılamadı",
-        12029 => "sunucuya bağlanılamadı",
-        12030 => "bağlantı kesildi",
-        12031 => "bağlantı sunucu tarafından sıfırlandı",
-        12003 => "sunucu isteği reddetti",
-        12111 => "FTP oturumu iptal edildi",
+        12002 => crate::tr::tr("zaman aşımı"),
+        12007 => crate::tr::tr("sunucu adı çözülemedi"),
+        12013 => crate::tr::tr("kullanıcı adı yanlış"),
+        12014 => crate::tr::tr("parola yanlış"),
+        12015 => crate::tr::tr("oturum açılamadı"),
+        12029 => crate::tr::tr("sunucuya bağlanılamadı"),
+        12030 => crate::tr::tr("bağlantı kesildi"),
+        12031 => crate::tr::tr("bağlantı sunucu tarafından sıfırlandı"),
+        12003 => crate::tr::tr("sunucu isteği reddetti"),
+        12111 => crate::tr::tr("FTP oturumu iptal edildi"),
         _ => return None,
     })
 }
@@ -121,7 +121,7 @@ fn connect(u: &FtpUrl) -> std::io::Result<(Handle, Handle)> {
         InternetConnectW(session.0, PCWSTR(host.as_ptr()), u.port, p(&user), p(&pass), INTERNET_SERVICE_FTP, INTERNET_FLAG_PASSIVE, None)
     });
     if conn.0.is_null() {
-        return Err(last_err("FTP bağlantısı"));
+        return Err(last_err(crate::tr::tr("FTP bağlantısı")));
     }
     Ok((session, conn))
 }
@@ -134,7 +134,7 @@ pub fn list(url: &str) -> std::io::Result<Vec<Entry>> {
 }
 
 fn parsed(url: &str) -> std::io::Result<FtpUrl> {
-    FtpUrl::parse(url).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "geçersiz FTP adresi"))
+    FtpUrl::parse(url).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, crate::tr::tr("geçersiz FTP adresi")))
 }
 
 /// `name` inside the remote directory `dir` (a path on the server).
@@ -165,16 +165,16 @@ pub fn delete(url: &str, is_dir: bool) -> std::io::Result<()> {
 fn delete_on(conn: &Handle, path: &str, is_dir: bool, depth: u32) -> std::io::Result<()> {
     let w = wide(path);
     if !is_dir {
-        return unsafe { FtpDeleteFileW(conn.0, PCWSTR(w.as_ptr())) }.map_err(|e| failed("FTP silme", e));
+        return unsafe { FtpDeleteFileW(conn.0, PCWSTR(w.as_ptr())) }.map_err(|e| failed(crate::tr::tr("FTP silme"), e));
     }
     // emptied first (the listing is read whole before anything is deleted: one search at a time on a connection)
     if depth > 64 {
-        return Err(std::io::Error::other("FTP silme: klasörler çok derin"));
+        return Err(std::io::Error::other(crate::tr::tr("FTP silme: klasörler çok derin")));
     }
     for e in list_on(conn, path)? {
         delete_on(conn, &join(path, &e.name), e.is_dir(), depth + 1)?;
     }
-    unsafe { FtpRemoveDirectoryW(conn.0, PCWSTR(w.as_ptr())) }.map_err(|e| failed("FTP silme", e))
+    unsafe { FtpRemoveDirectoryW(conn.0, PCWSTR(w.as_ptr())) }.map_err(|e| failed(crate::tr::tr("FTP silme"), e))
 }
 
 /// Renames `url` to `new_name` in the same directory.
@@ -183,7 +183,7 @@ pub fn rename(url: &str, new_name: &str) -> std::io::Result<()> {
     let (_s, conn) = connect(&u)?;
     let parent = u.path.rsplit_once('/').map_or("/", |(p, _)| if p.is_empty() { "/" } else { p }).to_string();
     let (from, to) = (wide(&u.path), wide(join(&parent, new_name)));
-    unsafe { FtpRenameFileW(conn.0, PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr())) }.map_err(|e| failed("FTP yeniden adlandırma", e))
+    unsafe { FtpRenameFileW(conn.0, PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr())) }.map_err(|e| failed(crate::tr::tr("FTP yeniden adlandırma"), e))
 }
 
 /// Makes the directory `name` inside `dir_url`.
@@ -191,7 +191,7 @@ pub fn make_dir(dir_url: &str, name: &str) -> std::io::Result<()> {
     let u = parsed(dir_url)?;
     let (_s, conn) = connect(&u)?;
     let w = wide(join(&u.path, name));
-    unsafe { FtpCreateDirectoryW(conn.0, PCWSTR(w.as_ptr())) }.map_err(|e| failed("FTP klasör oluşturma", e))
+    unsafe { FtpCreateDirectoryW(conn.0, PCWSTR(w.as_ptr())) }.map_err(|e| failed(crate::tr::tr("FTP klasör oluşturma"), e))
 }
 
 /// Downloads `url` into the local folder `dest_dir` under its own name: a file, or a directory with all it holds. Returns what was made.
@@ -208,10 +208,10 @@ fn fetch(conn: &Handle, path: &str, is_dir: bool, local: &Path, depth: u32) -> s
     if !is_dir {
         let (remote, l) = (wide(path), wide(local));
         return unsafe { FtpGetFileW(conn.0, PCWSTR(remote.as_ptr()), PCWSTR(l.as_ptr()), false, 0, FTP_TRANSFER_TYPE_BINARY.0 | INTERNET_FLAG_RELOAD, None) }
-            .map_err(|e| failed("FTP indirme", e));
+            .map_err(|e| failed(crate::tr::tr("FTP indirme"), e));
     }
     if depth > 64 {
-        return Err(std::io::Error::other("FTP indirme: klasörler çok derin"));
+        return Err(std::io::Error::other(crate::tr::tr("FTP indirme: klasörler çok derin")));
     }
     std::fs::create_dir_all(local)?;
     for e in list_on(conn, path)? {
@@ -226,7 +226,7 @@ pub fn upload_tree(local: &Path, dir_url: &str) -> std::io::Result<()> {
     if !local.is_dir() {
         return upload(local, dir_url);
     }
-    let name = local.file_name().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "dosya adı yok"))?.to_string_lossy().into_owned();
+    let name = local.file_name().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, crate::tr::tr("dosya adı yok")))?.to_string_lossy().into_owned();
     if let Err(e) = make_dir(dir_url, &name) {
         // (already there: written into; anything else shows when its files fail)
         log::debug!("ftp mkdir {name}: {e}");
@@ -251,7 +251,7 @@ fn list_on(conn: &Handle, path: &str) -> std::io::Result<Vec<Entry>> {
         if e.raw_os_error() == Some(18) {
             return Ok(out);
         }
-        return Err(std::io::Error::new(e.kind(), format!("FTP listeleme: {}", describe(e))));
+        return Err(std::io::Error::new(e.kind(), crate::tr::tr("FTP listeleme: {error}").replace("{error}", &describe(e))));
     }
     loop {
         if let Some(e) = crate::listing::to_entry(&data) {
@@ -266,7 +266,7 @@ fn list_on(conn: &Handle, path: &str) -> std::io::Result<Vec<Entry>> {
 
 /// Downloads `url` (a file) to `dest`.
 pub fn download(url: &str, dest: &Path) -> std::io::Result<()> {
-    let u = FtpUrl::parse(url).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "geçersiz FTP adresi"))?;
+    let u = FtpUrl::parse(url).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, crate::tr::tr("geçersiz FTP adresi")))?;
     let (_s, conn) = connect(&u)?;
     let remote = wide(&u.path);
     let local = wide(dest);
@@ -286,14 +286,14 @@ pub fn download(url: &str, dest: &Path) -> std::io::Result<()> {
 
 /// Uploads a local file into the remote directory `dir_url`.
 pub fn upload(local: &Path, dir_url: &str) -> std::io::Result<()> {
-    let u = FtpUrl::parse(dir_url).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "geçersiz FTP adresi"))?;
-    let name = local.file_name().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "dosya adı yok"))?;
+    let u = FtpUrl::parse(dir_url).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, crate::tr::tr("geçersiz FTP adresi")))?;
+    let name = local.file_name().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, crate::tr::tr("dosya adı yok")))?;
     let (_s, conn) = connect(&u)?;
     let remote_path = if u.path == "/" { format!("/{}", name.to_string_lossy()) } else { format!("{}/{}", u.path, name.to_string_lossy()) };
     let remote = wide(&remote_path);
     let l = wide(local);
     unsafe { FtpPutFileW(conn.0, PCWSTR(l.as_ptr()), PCWSTR(remote.as_ptr()), FTP_TRANSFER_TYPE_BINARY, None) }
-        .map_err(|e| std::io::Error::other(format!("FTP yükleme: {}", describe(std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF)))))
+        .map_err(|e| std::io::Error::other(crate::tr::tr("FTP yükleme: {error}").replace("{error}", &describe(std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF)))))
 }
 
 #[cfg(test)]

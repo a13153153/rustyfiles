@@ -647,7 +647,7 @@ mod tests {
     }
 
     fn drive(kind: crate::drives::DriveKind, fs: &str, external: bool) -> crate::drives::Drive {
-        crate::drives::Drive { root: PathBuf::from("G:\\"), letter: 'G', label: String::new(), kind, total: 0, free: 0, fs: fs.into(), external }
+        crate::drives::Drive { root: PathBuf::from("G:\\"), letter: 'G', label: String::new(), kind, total: 0, free: 0, fs: fs.into(), external, no_media: false }
     }
 
     /// Google Drive for desktop mounts as a fixed FAT32 volume: it is re-walked now and then. A disk (NTFS, ReFS), a USB stick or

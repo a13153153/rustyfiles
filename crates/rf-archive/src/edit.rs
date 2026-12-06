@@ -77,7 +77,7 @@ pub fn add(
 ) -> Result<EditStats> {
     ensure_editable(archive)?;
     if sources.is_empty() {
-        bail!("Eklenecek öğe yok");
+        bail!(crate::tr::tr("Eklenecek öğe yok"));
     }
     let inner = norm(inner_dir);
     if !inner.is_empty() {
@@ -151,7 +151,7 @@ pub fn delete(
     ensure_editable(archive)?;
     let paths: Vec<String> = inner_paths.iter().map(|p| norm(p)).filter(|p| !p.is_empty()).collect();
     if paths.is_empty() {
-        bail!("Silinecek öğe yok");
+        bail!(crate::tr::tr("Silinecek öğe yok"));
     }
     let prefixes: Vec<String> = paths.iter().map(|p| format!("{p}/")).collect();
     let removed = |name: &str| {
@@ -169,7 +169,7 @@ fn valid_name(name: &str) -> Result<()> {
         || name == ".."
         || name.chars().any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control());
     if bad {
-        bail!("Geçersiz ad");
+        bail!(crate::tr::tr("Geçersiz ad"));
     }
     Ok(())
 }
@@ -207,12 +207,12 @@ pub fn rename(
     valid_name(to_name)?;
     let from = norm(from);
     if from.is_empty() {
-        bail!("Öğe bulunamadı");
+        bail!(crate::tr::tr("Öğe bulunamadı"));
     }
     let prefix = format!("{from}/");
     let (taken, raw) = existing_names(archive, opts)?;
     if !raw.iter().any(|n| *n == from || n.starts_with(&prefix)) {
-        bail!("Öğe bulunamadı");
+        bail!(crate::tr::tr("Öğe bulunamadı"));
     }
     let parent = from.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
     let new_from = join(parent, to_name);
@@ -220,7 +220,7 @@ pub fn rename(
         return Ok(EditStats { archive_bytes: fs::metadata(archive).map(|m| m.len()).unwrap_or(0), ..Default::default() });
     }
     if new_from.to_lowercase() != from.to_lowercase() && taken.contains(&new_from.to_lowercase()) {
-        bail!("Bu adda bir öğe zaten var");
+        bail!(crate::tr::tr("Bu adda bir öğe zaten var"));
     }
     let mapper = |name: &str| -> Option<String> {
         let n = norm(name);
@@ -255,7 +255,7 @@ pub fn create_dir(
     let full = join(&inner, name);
     let (taken, _) = existing_names(archive, opts)?;
     if taken.contains(&full.to_lowercase()) {
-        bail!("Bu adda bir öğe zaten var");
+        bail!(crate::tr::tr("Bu adda bir öğe zaten var"));
     }
     // The shared writers take an on-disk source for the metadata; use a scratch directory.
     static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -275,7 +275,7 @@ pub fn create_dir(
 
 fn ensure_editable(archive: &Path) -> Result<()> {
     if !is_editable(archive) {
-        bail!("Bu arşiv biçimi düzenlenemez");
+        bail!(crate::tr::tr("Bu arşiv biçimi düzenlenemez"));
     }
     Ok(())
 }
@@ -310,7 +310,7 @@ fn rewrite(
     progress: &mut dyn FnMut(Progress),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Info> {
-    let kind = kind_of(archive).context("Desteklenmeyen arşiv türü")?;
+    let kind = kind_of(archive).context(crate::tr::tr("Desteklenmeyen arşiv türü"))?;
     let part = part_path(archive);
     let _ = fs::remove_file(&part); // stale leftover of a crashed edit
     let new_total: u64 = items.iter().map(|i| i.size).sum();
@@ -345,7 +345,7 @@ fn rewrite(
         Ok(n) => {
             if let Err(e) = fs::rename(&part, archive) {
                 let _ = fs::remove_file(&part);
-                return Err(anyhow::Error::new(e).context(format!("Arşiv güncellenemedi: {}", archive.display())));
+                return Err(anyhow::Error::new(e).context(crate::tr::tr("Arşiv güncellenemedi: {path}").replace("{path}", &archive.display().to_string())));
             }
             ctx.emit(true);
             Ok(Info { removed: n, mapped: mapped.get(), archive_bytes: fs::metadata(archive).map(|m| m.len()).unwrap_or(0) })
@@ -366,13 +366,13 @@ fn rewrite_zip(
     items: &[Item],
     ctx: &mut CompressCtx,
 ) -> Result<u64> {
-    let mut za = zip::ZipArchive::new(BufReader::new(open_source(archive)?)).context("Zip dosyası okunamadı")?;
+    let mut za = zip::ZipArchive::new(BufReader::new(open_source(archive)?)).context(crate::tr::tr("Zip dosyası okunamadı"))?;
     let mut encrypted = false;
     let mut keep_bytes = 0u64;
     for i in 0..za.len() {
-        let f = za.by_index_raw(i).context("Zip girdisi okunamadı")?;
+        let f = za.by_index_raw(i).context(crate::tr::tr("Zip girdisi okunamadı"))?;
         encrypted |= f.encrypted();
-        let name = names::entry_name(f.name_raw(), f.name().context("Zip girdi adı çözülemedi")?).into_owned();
+        let name = names::entry_name(f.name_raw(), f.name().context(crate::tr::tr("Zip girdi adı çözülemedi"))?).into_owned();
         if !removed(&name) {
             keep_bytes += f.compressed_size();
         }
@@ -383,16 +383,16 @@ fn rewrite_zip(
     let mut n_removed = 0u64;
     for i in 0..za.len() {
         check(ctx)?;
-        let f = za.by_index_raw(i).context("Zip girdisi okunamadı")?;
-        let name = names::entry_name(f.name_raw(), f.name().context("Zip girdi adı çözülemedi")?).into_owned();
+        let f = za.by_index_raw(i).context(crate::tr::tr("Zip girdisi okunamadı"))?;
+        let name = names::entry_name(f.name_raw(), f.name().context(crate::tr::tr("Zip girdi adı çözülemedi"))?).into_owned();
         if removed(&name) {
             n_removed += 1;
             continue;
         }
         let csize = f.compressed_size();
         match map(&name) {
-            Some(new) => zw.raw_copy_file_rename(f, new.as_str()).context("Zip girdisi kopyalanamadı")?,
-            None => zw.raw_copy_file(f).context("Zip girdisi kopyalanamadı")?,
+            Some(new) => zw.raw_copy_file_rename(f, new.as_str()).context(crate::tr::tr("Zip girdisi kopyalanamadı"))?,
+            None => zw.raw_copy_file(f).context(crate::tr::tr("Zip girdisi kopyalanamadı"))?,
         }
         ctx.current = name;
         ctx.done += csize;
@@ -453,7 +453,7 @@ fn rewrite_7z(
     }
     ctx.total += keep;
     let mut reader = sevenz_rust2::ArchiveReader::from_archive(ar, open_source(archive)?, sz_password(opts));
-    let mut sw = sevenz_rust2::ArchiveWriter::create(part).map_err(|e| anyhow::Error::new(e).context("7z oluşturulamadı"))?;
+    let mut sw = sevenz_rust2::ArchiveWriter::create(part).map_err(|e| anyhow::Error::new(e).context(crate::tr::tr("7z oluşturulamadı")))?;
     sw.set_content_methods(sz_content_methods(5, if encrypted { opts.pw() } else { None }));
 
     let mut n_removed = 0u64;
@@ -483,7 +483,7 @@ fn rewrite_7z(
         match pushed {
             Ok(()) => Ok(true),
             Err(err) => {
-                failure = Some(anyhow::Error::new(err).context(format!("7z'ye yazılamadı: {}", e.name)));
+                failure = Some(anyhow::Error::new(err).context(crate::tr::tr("7z'ye yazılamadı: {name}").replace("{name}", &e.name.to_string())));
                 Ok(false)
             }
         }
@@ -545,9 +545,9 @@ fn rewrite_tar(
             n = k;
             finish = Box::new(move || enc.finish()?.flush());
         }
-        _ => bail!("Bu arşiv biçimi düzenlenemez"),
+        _ => bail!(crate::tr::tr("Bu arşiv biçimi düzenlenemez")),
     }
-    finish().context("Arşiv yazılamadı")?;
+    finish().context(crate::tr::tr("Arşiv yazılamadı"))?;
     Ok(n)
 }
 
@@ -564,9 +564,9 @@ fn tar_copy<W: Write, R: Read>(
 ) -> Result<(u64, W)> {
     let mut tb = tar::Builder::new(w);
     let mut n_removed = 0u64;
-    for e in ar.entries().context("Tar okunamadı")? {
+    for e in ar.entries().context(crate::tr::tr("Tar okunamadı"))? {
         check(ctx)?;
-        let mut e = e.context("Tar girdisi okunamadı")?;
+        let mut e = e.context(crate::tr::tr("Tar girdisi okunamadı"))?;
         let t = e.header().entry_type();
         if !(t.is_file() || t.is_dir() || t.is_contiguous() || t.is_symlink() || t.is_hard_link()) {
             continue; // pax / GNU metadata records are regenerated by the builder
@@ -579,13 +579,13 @@ fn tar_copy<W: Write, R: Read>(
         let new_name = map(&name).unwrap_or_else(|| name.clone());
         let mut h = e.header().clone();
         if t.is_symlink() || t.is_hard_link() {
-            let target = e.link_name().context("Tar bağlantısı okunamadı")?.map(|l| l.into_owned());
+            let target = e.link_name().context(crate::tr::tr("Tar bağlantısı okunamadı"))?.map(|l| l.into_owned());
             match target {
                 Some(l) => tb.append_link(&mut h, &new_name, l)?,
                 None => continue,
             }
         } else {
-            tb.append_data(&mut h, &new_name, &mut e).with_context(|| format!("Kopyalanamadı: {name}"))?;
+            tb.append_data(&mut h, &new_name, &mut e).with_context(|| crate::tr::tr("Kopyalanamadı: {name}").replace("{name}", &name.to_string()))?;
         }
         ctx.current = name;
         ctx.done = counter.get();
