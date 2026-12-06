@@ -1260,9 +1260,9 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     }
     v.push(card(
         p,
-        L::Settings,
-        t!("Ayarlar ve Geri Dönüşüm Kutusu yeni sekmede açılsın"),
-        Some(t!("Açık klasör yerinde kalır. Giriş sayfasından ya da bu iki sayfadan birinden açılınca aynı sekmede açılırlar.")),
+        L::Trash,
+        t!("Geri Dönüşüm Kutusu yeni sekmede açılsın"),
+        None,
         sw("pages-new-tab", p, s.pages_in_new_tab, |s, v| s.pages_in_new_tab = v),
     ));
     v.push(card(

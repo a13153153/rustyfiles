@@ -129,6 +129,7 @@ pub struct Workspace {
     compact: Option<CompactRestore>,
     active: usize,
     closed: Vec<Location>,
+    settings_opener: Option<WeakEntity<FolderView>>,
     places: Entity<Places>,
     images: Entity<ImageCache>,
     ops: Entity<crate::status_center::Ops>,
@@ -1136,6 +1137,7 @@ impl Workspace {
             pane_scroll: Default::default(),
             active: 0,
             closed: Vec::new(),
+            settings_opener: None,
             places,
             images,
             ops,
@@ -1578,14 +1580,6 @@ impl Workspace {
         self.tabs.push(Tab { left: view, right: None, right_active: false });
     }
 
-    /// Another tab that shows Settings: Settings is opened once per window, a second request goes to that tab (issue 281).
-    fn settings_tab_elsewhere(&self, cx: &App) -> Option<usize> {
-        self.all_tabs().enumerate().find_map(|(i, t)| {
-            let shows = std::iter::once(&t.left).chain(t.right.as_ref()).any(|v| matches!(v.read(cx).location(), Location::Settings));
-            (i != self.active && shows).then_some(i)
-        })
-    }
-
     /// A tab that shows `loc` in one of its panes: the active one when it does, else the first.
     fn tab_showing(&self, loc: &Location, cx: &App) -> Option<usize> {
         let shows = |t: &Tab| std::iter::once(&t.left).chain(t.right.as_ref()).any(|v| v.read(cx).location() == loc);
@@ -1604,6 +1598,12 @@ impl Workspace {
     }
 
     pub fn open_tab(&mut self, loc: Location, window: &mut Window, cx: &mut Context<Self>) {
+        if loc == Location::Settings && let Some(tab) = self.tabs.get(self.active) {
+            let opener = tab.view();
+            if opener.read(cx).location() != &Location::Settings {
+                self.settings_opener = Some(opener.downgrade());
+            }
+        }
         // Settings and the Recycle Bin are one tab per window: a second request goes to the tab that is there (issues 281, 300).
         // Home is not in this rule: a new tab IS a Home tab.
         if matches!(loc, Location::Settings | Location::RecycleBin)
@@ -1780,11 +1780,16 @@ impl Workspace {
         if let Some(Location::Path(dir)) = self.tabs.get(ix).map(|t| t.view().read(cx).location().clone()) {
             std::thread::spawn(move || rf_win::shell::note_recent(&dir));
         }
+        let opener = if ix == self.active && self.active_tab().read(cx).location() == &Location::Settings {
+            self.settings_opener.take().and_then(|view| view.upgrade())
+        } else {
+            None
+        };
         if self.tabs.len() == 1 && self.independent() {
             self.closed.push(self.active_tab().read(cx).location().clone());
             self.swap_strips();
             self.other_strip = None;
-            self.activate(self.active, window, cx);
+            self.activate_after_close(self.active, opener, window, cx);
             return;
         }
         if self.tabs.len() <= 1 {
@@ -1807,7 +1812,20 @@ impl Workspace {
         } else {
             self.active
         };
-        self.activate(next.min(self.tabs.len() - 1), window, cx);
+        self.activate_after_close(next.min(self.tabs.len() - 1), opener, window, cx);
+    }
+
+    fn activate_after_close(&mut self, next: usize, opener: Option<Entity<FolderView>>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = opener {
+            let index = self.all_tabs().position(|tab| tab.view() == &view);
+            if let Some(index) = index {
+                // Swapping strips also saves the index in the strip we leave.
+                self.active = next;
+                self.activate_window_tab(index, window, cx);
+                return;
+            }
+        }
+        self.activate(next, window, cx);
     }
 
     /// Opens the saved session `name` in this window: its tabs (with their split panes and its active tab) take the place of the ones
@@ -2289,21 +2307,11 @@ impl Workspace {
     }
 
     fn navigate(&mut self, loc: Location, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(loc, Location::Settings) && let Some(ix) = self.settings_tab_elsewhere(cx) {
-            self.activate_window_tab(ix, window, cx);
-            return;
-        }
-        // Settings and the Recycle Bin in a tab of their own when the setting says so, unless the tab in front shows nothing to keep:
-        // Home, or one of the two pages (issue 386: "prevent the user from losing their current position")
-        if matches!(loc, Location::Settings | Location::RecycleBin)
+        // Settings has its own tab even when opened from Home or an independent pane (issue 281).
+        if loc == Location::Settings || (loc == Location::RecycleBin
             && cx.global::<crate::settings::Settings>().pages_in_new_tab
-            && !matches!(self.active_tab().read(cx).location(), Location::Home | Location::Settings | Location::RecycleBin)
+            && !matches!(self.active_tab().read(cx).location(), Location::Home | Location::Settings | Location::RecycleBin))
         {
-            self.open_tab(loc, window, cx);
-            return;
-        }
-        // Settings always gets a single pane: asked for from a split tab, it opens in a tab of its own (issue 281).
-        if matches!(loc, Location::Settings) && self.tabs[self.active].right.is_some() {
             self.open_tab(loc, window, cx);
             return;
         }

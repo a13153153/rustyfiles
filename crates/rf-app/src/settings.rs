@@ -891,7 +891,7 @@ pub struct Settings {
     pub ctrl_number_tabs: bool,
     /// When `ctrl_number_tabs` is on, Ctrl+9 jumps to the last tab (like Firefox); off: jumps to the 9th tab.
     pub ctrl_9_last_tab: bool,
-    /// Settings and the Recycle Bin open in a tab of their own instead of the tab in front, so its folder is not left (issue 386). Off.
+    /// The Recycle Bin opens in its own tab instead of the tab in front, so its folder is not left (issue 386). Off.
     pub pages_in_new_tab: bool,
     /// The details shown when the pointer rests on an item (size, dates, a picture's size). Issue 264: some find them in the way.
     pub item_hover_details: bool,

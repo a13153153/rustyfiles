@@ -296,8 +296,8 @@ fn table(i: u16) -> Option<&'static HashMap<u32, &'static str>> {
             .collect();
         // Local settings can ship before its translations reach the bundled language packs.
         let local_texts: &[(&str, &str)] = match LOCALES[i as usize].0 {
-            "zh-Hans" => &[("Basamak", "位数"), ("Basamak 1 ile 32 arasında olmalı", "位数必须在 1 到 32 之间"), ("Her bölmenin altında bağımsız sekmeler", "每栏底部显示独立标签页")],
-            "zh-Hant" => &[("Basamak", "位數"), ("Basamak 1 ile 32 arasında olmalı", "位數必須介於 1 到 32 之間"), ("Her bölmenin altında bağımsız sekmeler", "每欄底部顯示獨立分頁")],
+            "zh-Hans" => &[("Basamak", "位数"), ("Basamak 1 ile 32 arasında olmalı", "位数必须在 1 到 32 之间"), ("Her bölmenin altında bağımsız sekmeler", "每栏底部显示独立标签页"), ("Geri Dönüşüm Kutusu yeni sekmede açılsın", "在新标签页中打开回收站")],
+            "zh-Hant" => &[("Basamak", "位數"), ("Basamak 1 ile 32 arasında olmalı", "位數必須介於 1 到 32 之間"), ("Her bölmenin altında bağımsız sekmeler", "每欄底部顯示獨立分頁"), ("Geri Dönüşüm Kutusu yeni sekmede açılsın", "在新分頁中開啟資源回收筒")],
             _ => &[],
         };
         for &(key, text) in local_texts {
